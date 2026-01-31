@@ -273,6 +273,7 @@ def test_bootstrap_creates_template_with_expected_body(es):
     assert "data" in tpl["mappings"]["properties"]
     assert tpl["mappings"]["properties"]["data"]["type"] in ("keyword",)
     assert tpl["mappings"]["properties"]["data"]["index"] is False
+    assert tpl["mappings"]["properties"]["data"]["doc_values"] is False
     assert tpl["aliases"].get(storage.alias_name) == {}
 
 
@@ -281,6 +282,30 @@ def test_bootstrap_noop_when_template_exists(es):
     storage = OpenSearchNodeStorage(es=es)
     storage.bootstrap()
     assert not es.indices.put_calls, "put_index_template should not be called"
+
+
+def test_timestamp_field_does_not_have_store_true(es):
+    """
+    Verify that the timestamp field does NOT have 'store': True in the mapping.
+    This prevents duplicate timestamp values in OpenSearch responses.
+    """
+    storage = OpenSearchNodeStorage(es=es)
+    storage.bootstrap()
+
+    assert es.indices.put_calls, "Expected put_index_template to be called"
+    _, body, _ = es.indices.put_calls[-1]
+    
+    timestamp_mapping = body["template"]["mappings"]["properties"]["timestamp"]
+    
+    # Timestamp should have type 'date'
+    assert timestamp_mapping["type"] == "date"
+    
+    # Timestamp should NOT have 'store': True (this causes duplication)
+    assert "store" not in timestamp_mapping or timestamp_mapping.get("store") is False
+    
+    # For comparison: data field should still have 'store': True
+    data_mapping = body["template"]["mappings"]["properties"]["data"]
+    assert data_mapping.get("store") is True
 
 
 def test_set_and_get_bytes_roundtrip(es):
