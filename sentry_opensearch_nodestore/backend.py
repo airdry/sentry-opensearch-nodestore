@@ -181,8 +181,8 @@ class OpenSearchNodeStorage(NodeStorage):
                         "_source": {"enabled": False},
                         "dynamic": False,
                         "properties": {
-                            "data": {"type": "keyword", "index": False, "store": True},
-                            "timestamp": {"type": "date", "store": True},
+                            "data": {"type": "keyword", "index": False, "store": True, "doc_values": False},
+                            "timestamp": {"type": "date"},
                         },
                     },
                     "aliases": {self.alias_name: {}},
