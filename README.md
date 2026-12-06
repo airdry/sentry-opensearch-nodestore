@@ -124,7 +124,7 @@ INSTALLED_APPS = tuple(INSTALLED_APPS)
           timeout=60,
           ssl_show_warn=False  
       )
-    SENTRY_NODESTORE = 'sentry_opensearch_nodestore.OpenSearchNodeStorage'
+    SENTRY_NODESTORE = "sentry_opensearch_nodestore.backend.OpenSearchNodeStorage"
     SENTRY_NODESTORE_OPTIONS = {
         'es': os_client,
         'refresh': False
