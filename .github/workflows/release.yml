@@ -1,0 +1,73 @@
+name: release
+
+# A pushed version tag runs the verification suite, builds the distribution
+# and publishes it to PyPI. Publishing uses PyPI trusted publishing (OIDC):
+# no credentials live in the repository. The one-time setup is documented in
+# README.md ("Release procedure").
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  # Required for PyPI trusted publishing: the job exchanges its OIDC token
+  # with PyPI instead of using any stored secret.
+  id-token: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: pypi
+    steps:
+      - uses: actions/checkout@v7
+
+      # Installs the tools pinned in mise.toml; versions cannot drift from
+      # local runs, hooks or CI.
+      - uses: jdx/mise-action@v5
+
+      - name: Install project dependencies
+        run: mise run setup
+
+      # Aggregate gate: lint, format-check, deps, typecheck, unit tests.
+      # A broken build cannot be shipped.
+      - name: Run quality gates
+        run: mise run check
+
+      - name: Verify the tag matches the declared package version
+        run: |
+          python - <<'EOF'
+          import os
+          import tomllib
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          if not tag.startswith("v"):
+              raise SystemExit(f"unexpected tag name: {tag}")
+          tag_version = tag.removeprefix("v")
+          with open("pyproject.toml", "rb") as f:
+              declared = tomllib.load(f)["project"]["version"]
+          if tag_version != declared:
+              raise SystemExit(
+                  f"tag {tag} does not match the declared package version {declared}; "
+                  "refusing to publish"
+              )
+          print(f"tag {tag} matches package version {declared}")
+          EOF
+
+      - name: Build the distribution
+        run: poetry build
+
+      - name: Retain the built artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      # Trusted publishing (OIDC): the PyPI project must list this workflow
+      # as a trusted publisher (see README.md). Republishing an already
+      # published version is rejected by PyPI, so the release fails safely
+      # instead of overwriting an existing one.
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
