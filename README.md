@@ -153,3 +153,11 @@ Any other placeholder (e.g. `sentry-{shard}-{date}`) is rejected at construction
 - Both sides of the comparison are UTC; a naive cutoff is interpreted as UTC, never as the process local time.
 - Index names without a parseable date are skipped with a logged reason instead of being deleted.
 - On a cluster where the alias does not exist yet (fresh deployment), cleanup completes without an error.
+
+## Bootstrap semantics
+
+`bootstrap()` is safe to run on every Sentry start:
+
+- If the composable index template does not exist, it is created from the current configuration (index pattern, shards, replicas, codec, mappings, alias). Concurrent startup is safe: if another process creates the template first, the losing create is not an error.
+- If the template already exists, it is compared against the current configuration. Changed shards, replicas, codec, index pattern, mappings or aliases are reconciled into the template, and a warning naming the drifted parts is logged — reconfiguration takes effect without deleting cluster state by hand, and drift is visible instead of silent.
+- A matching template is left untouched (no update call).

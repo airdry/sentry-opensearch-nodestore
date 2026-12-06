@@ -25,6 +25,9 @@ class FakeIndices:
         self.alias_map = {}
         # indices whose documents are visible to search (refresh semantics)
         self.refreshed = set()
+        # When True, the next create loses a simulated race: another process
+        # creates the template first and this call raises ConflictError.
+        self.lose_create_race = False
 
     def get_index_template(self, name):
         if name in self.templates:
@@ -38,6 +41,16 @@ class FakeIndices:
         )
 
     def put_index_template(self, name, body, create=True):
+        if create and self.lose_create_race:
+            # Another process won the race: the template now exists and this
+            # create is rejected, mirroring the real cluster.
+            self.lose_create_race = False
+            self.templates[name] = body
+            raise exceptions.ConflictError(
+                409,
+                "resource_already_exists_exception",
+                f"index template [{name}] exists",
+            )
         if create and name in self.templates:
             raise exceptions.ConflictError(
                 409,

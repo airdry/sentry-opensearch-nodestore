@@ -17,6 +17,19 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _flatten(mapping: dict, prefix: str = "") -> dict:
+    """Flatten nested dicts into dotted keys, so stored settings that use
+    either nested or dotted forms compare equal."""
+    flat = {}
+    for key, value in mapping.items():
+        full_key = f"{prefix}.{key}" if prefix else key
+        if isinstance(value, dict):
+            flat.update(_flatten(value, full_key))
+        else:
+            flat[full_key] = value
+    return flat
+
+
 class OpenSearchNodeStorage(NodeStorage):
     """
     A Sentry NodeStorage implementation backed by OpenSearch.
@@ -84,57 +97,121 @@ class OpenSearchNodeStorage(NodeStorage):
 
     def bootstrap(self):
         """
-        Ensure that a composable index template exists for Sentry nodestore documents.
+        Ensure that a composable index template exists for Sentry nodestore
+        documents, and that it matches the current configuration.
+
+        Bootstrap is safe to run on every start: a missing template is
+        created (a concurrent creator winning the race is not an error), and
+        an existing template that drifted from the configuration is
+        reconciled with a warning naming the drifted parts.
         """
         try:
-            self.es.indices.get_index_template(name=self.template_name)
-            self.logger.info(
-                "bootstrap.template.check",
-                extra={"template": self.template_name, "status": "exists"},
-            )
+            existing = self._get_existing_template()
         except exceptions.NotFoundError:
+            existing = None
+
+        if existing is None:
             self.logger.info(
                 "bootstrap.template.check",
                 extra={"template": self.template_name, "status": "not found"},
             )
+            self._create_template()
+            return
 
-            body = {
-                "index_patterns": self.config.index_patterns,  # exactly one, as a list
-                "template": {
-                    "settings": {
-                        "index": {
-                            "codec": self.config.index_codec,
-                            "number_of_shards": self.config.number_of_shards,
-                            "number_of_replicas": self.config.number_of_replicas,
-                        }
-                    },
-                    "mappings": {
-                        "_source": {"enabled": False},
-                        "dynamic": False,
-                        "properties": {
-                            "data": {
-                                "type": "keyword",
-                                "index": False,
-                                "store": True,
-                                "doc_values": False,
-                            },
-                            "timestamp": {"type": "date"},
-                        },
-                    },
-                    "aliases": {self.alias_name: {}},
-                },
-            }
+        drift = self._template_drift(existing)
+        if not drift:
+            self.logger.info(
+                "bootstrap.template.check",
+                extra={"template": self.template_name, "status": "exists"},
+            )
+            return
 
+        self.logger.warning(
+            "bootstrap.template.drift",
+            extra={"template": self.template_name, "drift": drift},
+        )
+        self.es.indices.put_index_template(
+            name=self.template_name,
+            body=self._template_body(),
+            create=False,
+        )
+        self.logger.info(
+            "bootstrap.template.reconcile",
+            extra={"template": self.template_name, "drift": drift},
+        )
+
+    def _get_existing_template(self) -> dict:
+        """Return the stored template body, raising NotFoundError when absent."""
+        response = self.es.indices.get_index_template(name=self.template_name)
+        return response["index_templates"][0]["index_template"]
+
+    def _create_template(self):
+        try:
             self.es.indices.put_index_template(
                 name=self.template_name,
-                body=body,
+                body=self._template_body(),
                 create=True,  # fail if it somehow races and already exists
             )
-
+        except exceptions.ConflictError:
+            # Another process created the template between the existence
+            # check and the create; the outcome is the same template.
             self.logger.info(
-                "bootstrap.template.create",
-                extra={"template": self.template_name, "alias": self.alias_name},
+                "bootstrap.template.race",
+                extra={"template": self.template_name},
             )
+            return
+
+        self.logger.info(
+            "bootstrap.template.create",
+            extra={"template": self.template_name, "alias": self.alias_name},
+        )
+
+    def _template_body(self) -> dict:
+        return {
+            "index_patterns": self.config.index_patterns,  # exactly one, as a list
+            "template": {
+                "settings": {
+                    "index": {
+                        "codec": self.config.index_codec,
+                        "number_of_shards": self.config.number_of_shards,
+                        "number_of_replicas": self.config.number_of_replicas,
+                    }
+                },
+                "mappings": {
+                    "_source": {"enabled": False},
+                    "dynamic": False,
+                    "properties": {
+                        "data": {
+                            "type": "keyword",
+                            "index": False,
+                            "store": True,
+                            "doc_values": False,
+                        },
+                        "timestamp": {"type": "date"},
+                    },
+                },
+                "aliases": {self.alias_name: {}},
+            },
+        }
+
+    def _template_drift(self, existing: dict) -> list[str]:
+        """Return the template sections that differ from the configuration."""
+        desired = self._template_body()
+        drift = []
+        if existing.get("index_patterns") != desired["index_patterns"]:
+            drift.append("index_patterns")
+        existing_template = existing.get("template", {})
+        desired_template = desired["template"]
+        for section, compare in (
+            ("settings", _flatten),
+            ("mappings", _flatten),
+            ("aliases", lambda value: value),
+        ):
+            if compare(existing_template.get(section, {})) != compare(
+                desired_template.get(section, {})
+            ):
+                drift.append(section)
+        return drift
 
     def _get_write_index(self) -> str:
         """

@@ -183,11 +183,59 @@ def test_bootstrap_creates_template_with_expected_body(monkeypatch, es):
     assert tpl["aliases"].get(storage.alias_name) == {}
 
 
-def test_bootstrap_noop_when_template_exists(es):
-    es.indices.templates["sentry"] = {"index_patterns": ["sentry-*"], "template": {}}
+def test_bootstrap_noop_when_template_matches(es):
     storage = OpenSearchNodeStorage(es=es)
     storage.bootstrap()
-    assert not es.indices.put_calls, "put_index_template should not be called"
+    storage.bootstrap()
+    assert len(es.indices.put_calls) == 1, "second bootstrap should not update"
+
+
+def test_bootstrap_reconciles_changed_settings(monkeypatch, es):
+    clear_env(monkeypatch)
+    storage = OpenSearchNodeStorage(es=es)
+    storage.bootstrap()
+    assert len(es.indices.put_calls) == 1
+
+    # Reconfiguration: a new process starts with changed environment settings.
+    monkeypatch.setenv("SENTRY_NODESTORE_OPENSEARCH_NUMBER_OF_SHARDS", "7")
+    monkeypatch.setenv("SENTRY_NODESTORE_OPENSEARCH_INDEX_CODEC", "best_compression")
+    restorage = OpenSearchNodeStorage(es=es)
+    restorage.bootstrap()
+
+    assert len(es.indices.put_calls) == 2, "changed settings must reach the template"
+    name, body, create = es.indices.put_calls[-1]
+    assert create is False
+    assert body["template"]["settings"]["index"]["number_of_shards"] == 7
+    assert body["template"]["settings"]["index"]["codec"] == "best_compression"
+
+
+def test_bootstrap_reconciles_drifted_mappings_and_aliases(es):
+    storage = OpenSearchNodeStorage(es=es)
+    storage.bootstrap()
+
+    # A hand-edited template drifted from the configuration.
+    es.indices.templates["sentry"]["template"]["mappings"] = {"dynamic": True}
+    es.indices.templates["sentry"]["template"]["aliases"] = {}
+
+    storage.bootstrap()
+
+    assert len(es.indices.put_calls) == 2
+    _, body, create = es.indices.put_calls[-1]
+    assert create is False
+    assert body["template"]["mappings"]["dynamic"] is False
+    assert body["template"]["aliases"] == {"sentry": {}}
+
+
+def test_bootstrap_survives_concurrent_creation(es):
+    # Another process creates the template between the existence check and
+    # the create; bootstrap must not fail or duplicate it.
+    es.indices.lose_create_race = True
+    storage = OpenSearchNodeStorage(es=es)
+
+    storage.bootstrap()
+
+    # The template exists exactly once (created by the winning process).
+    assert "sentry" in es.indices.templates
 
 
 def test_timestamp_field_does_not_have_store_true(es):

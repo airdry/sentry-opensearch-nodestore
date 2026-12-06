@@ -117,6 +117,16 @@ def _run_backend_roundtrip(es_client: OpenSearch, alias: str, env_prefix: str):
         # Verify alias points to the index created from the template
         aliases_resp = es_client.indices.get_alias(name=alias)
         assert write_index in aliases_resp
+
+        # Bootstrap reconciliation: changed settings reach the existing
+        # template on a second bootstrap against the real cluster.
+        os.environ["SENTRY_NODESTORE_OPENSEARCH_NUMBER_OF_SHARDS"] = "2"
+        restorage = OpenSearchNodeStorage(es=es_client, alias_name=alias)
+        restorage.bootstrap()
+        tpl = es_client.indices.get_index_template(name=restorage.template_name)
+        stored = tpl["index_templates"][0]["index_template"]
+        shards = stored["template"]["settings"]["index"]["number_of_shards"]
+        assert int(shards) == 2
     finally:
         for k in [
             "SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX",
