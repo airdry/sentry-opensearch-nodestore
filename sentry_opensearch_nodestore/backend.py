@@ -66,16 +66,13 @@ class OpenSearchNodeStorage(NodeStorage):
         refresh: bool = False,
         template_name: str = "sentry",
         alias_name: str = "sentry",
-        validate_es: bool = False,
         clock: Callable[[], datetime] | None = None,
     ):
         self.es = es
         self.refresh = refresh
         self.template_name = template_name
         self.alias_name = alias_name
-        self.validate_es = validate_es
-        # UTC clock used for document timestamps and index dates; injectable
-        # for tests.
+        # UTC clock used for index dates; injectable for tests.
         self.clock = clock or _utc_now
 
         # One validated configuration object drives shards, replicas, codec,
@@ -187,7 +184,6 @@ class OpenSearchNodeStorage(NodeStorage):
                             "store": True,
                             "doc_values": False,
                         },
-                        "timestamp": {"type": "date"},
                     },
                 },
                 "aliases": {self.alias_name: {}},
@@ -320,19 +316,18 @@ class OpenSearchNodeStorage(NodeStorage):
 
     def _set_bytes(self, id: str, data: bytes, ttl=None):
         """
-        Store bytes for a given id. TTL is currently ignored (kept for interface
-        compatibility).
+        Store bytes for a given id.
+
+        The ``ttl`` parameter exists for NodeStorage interface compatibility
+        and is ignored: payloads live in daily indices whose lifetime is
+        governed by retention (``cleanup``), not per-document expiry.
         >>> nodestore.set('key1', b"{'foo': 'bar'}")
         """
         index = self._get_write_index()
         self.es.index(
             index=index,
             id=id,
-            body={
-                "data": self._compress(data),
-                # Timestamps are always recorded in UTC.
-                "timestamp": self.clock().isoformat(),
-            },
+            body={"data": self._compress(data)},
             refresh=self.refresh,
         )
 

@@ -138,7 +138,7 @@ INSTALLED_APPS = tuple(INSTALLED_APPS)
 
 The `index` option is a daily index pattern with placeholders:
 
-- `{date}` — replaced with the UTC day of the write (`YYYY-MM-DD`). All index dates and document timestamps are in UTC.
+- `{date}` — replaced with the UTC day of the write (`YYYY-MM-DD`). All index dates are in UTC.
 - `{prefix}` — resolved from `SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX`. When no prefix is configured, the placeholder is dropped together with an adjacent hyphen.
 
 The default pattern is `sentry-{prefix}-{date}`, resolving to `sentry-<prefix>-YYYY-MM-DD` (e.g. `sentry-dev-2025-08-29`) or `sentry-YYYY-MM-DD` (e.g. `sentry-2025-08-29`). A custom pattern such as `events-{prefix}-{date}` works the same way for both prefixed and unprefixed deployments.
@@ -153,6 +153,8 @@ Any other placeholder (e.g. `sentry-{shard}-{date}`) is rejected at construction
 - Both sides of the comparison are UTC; a naive cutoff is interpreted as UTC, never as the process local time.
 - Index names without a parseable date are skipped with a logged reason instead of being deleted.
 - On a cluster where the alias does not exist yet (fresh deployment), cleanup completes without an error.
+
+The NodeStorage `ttl` parameter is accepted for interface compatibility and ignored: payloads live in daily indices whose lifetime is governed by retention, not per-document expiry.
 
 ## Bootstrap semantics
 

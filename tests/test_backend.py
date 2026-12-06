@@ -8,7 +8,6 @@ from tests.fake_opensearch import FakeES
 
 # Fixed UTC clock for deterministic tests
 FIXED_DT = datetime(2024, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
-FIXED_TS_ISO = FIXED_DT.isoformat()
 
 
 @pytest.fixture
@@ -238,10 +237,10 @@ def test_bootstrap_survives_concurrent_creation(es):
     assert "sentry" in es.indices.templates
 
 
-def test_timestamp_field_does_not_have_store_true(es):
+def test_template_mapping_has_no_dead_fields(es):
     """
-    Verify that the timestamp field does NOT have 'store': True in the mapping.
-    This prevents duplicate timestamp values in OpenSearch responses.
+    The mapping carries only fields with behaviour: the stored payload.
+    The timestamp field was indexed but never read; it is gone.
     """
     storage = OpenSearchNodeStorage(es=es)
     storage.bootstrap()
@@ -249,17 +248,9 @@ def test_timestamp_field_does_not_have_store_true(es):
     assert es.indices.put_calls, "Expected put_index_template to be called"
     _, body, _ = es.indices.put_calls[-1]
 
-    timestamp_mapping = body["template"]["mappings"]["properties"]["timestamp"]
-
-    # Timestamp should have type 'date'
-    assert timestamp_mapping["type"] == "date"
-
-    # Timestamp should NOT have 'store': True (this causes duplication)
-    assert "store" not in timestamp_mapping or timestamp_mapping.get("store") is False
-
-    # For comparison: data field should still have 'store': True
-    data_mapping = body["template"]["mappings"]["properties"]["data"]
-    assert data_mapping.get("store") is True
+    properties = body["template"]["mappings"]["properties"]
+    assert set(properties) == {"data"}
+    assert properties["data"]["store"] is True
 
 
 def test_set_and_get_bytes_roundtrip(es, fixed_clock):
@@ -270,9 +261,9 @@ def test_set_and_get_bytes_roundtrip(es, fixed_clock):
     payload = b'{"message": "hello"}'
     doc_id = "abc123"
 
-    # The real write path runs; the clock is the injected one.
+    # The real write path runs; the document carries only the payload.
     storage._set_bytes(doc_id, payload)
-    assert es.storage[write_index][doc_id]["timestamp"] == FIXED_TS_ISO
+    assert es.storage[write_index][doc_id] == {"data": storage._compress(payload)}
 
     # The double only exposes indexed documents to search after a refresh,
     # mirroring the real cluster.
@@ -280,6 +271,21 @@ def test_set_and_get_bytes_roundtrip(es, fixed_clock):
 
     out = storage._get_bytes(doc_id)
     assert out == payload
+
+
+def test_set_bytes_accepts_and_ignores_ttl(es, fixed_clock):
+    """The ttl parameter exists for NodeStorage interface compatibility;
+    retention is per daily index via cleanup, so ttl has no effect."""
+    from datetime import timedelta
+
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry", clock=fixed_clock)
+    write_index = storage._get_write_index()
+    es.indices.alias_map.setdefault("sentry", set()).add(write_index)
+
+    storage._set_bytes("doc1", b"payload", ttl=timedelta(hours=1))
+    es.indices.refresh(index=write_index)
+
+    assert storage._get_bytes("doc1") == b"payload"
 
 
 def test_delete_queries(es):
