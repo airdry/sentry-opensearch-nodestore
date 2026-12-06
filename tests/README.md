@@ -41,6 +41,7 @@ mise run check
 | `deps`         | `deptry .` (unused, missing and transitive dependencies)   |
 | `typecheck`    | `ty check` against the project `.venv`                    |
 | `test`         | offline unit suite                                         |
+| `compat-test`  | offline suite on a given Python version, e.g. `mise run compat-test 3.10` (CI runs it on the declared minimum and the current Python) |
 
 Safe autofixes (import order, unused imports, formatting):
 
@@ -62,7 +63,10 @@ Rules are never disabled or narrowed to get a change through. Fix the finding, o
 
 - `sentry_opensearch_nodestore/backend.py`: `sentry.nodestore.base` cannot be resolved because Sentry is not installed in the development environment.
 - `tests/conftest.py`: attributes assigned dynamically on the stub `ModuleType` objects that replace Sentry and `opensearchpy` when they are absent.
+- `tests/real_sentry_base.py`: the same dynamic-stub category — the loader builds stand-in `sentry_sdk`/`django`/`sentry` modules and assigns attributes on them at runtime, plus a few diagnostics from the module-registry snapshot logic in `install_sentry_fixtures`.
 - `tests/test_integration_opensearch.py`: `pytest.skip(reason)` calls reported against the wrong overload of the decorator that pytest 8.4 wraps `skip` in; the calls are correct.
+
+`tests/fixtures/sentry/` (verbatim Sentry release snapshots used by the contract tests) is excluded from ruff, deptry and ty: the snapshots reference django/sentry_sdk that only exist as runtime stubs.
 
 Regenerate after a deliberate change to the accepted set:
 

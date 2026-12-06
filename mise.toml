@@ -21,6 +21,17 @@ run = "poetry install"
 description = "Run the offline unit suite (no services, no credentials)"
 run = "poetry run pytest -q -m 'not integration'"
 
+[tasks."compat-test"]
+description = "Run the offline suite on a given Python version, e.g. mise run compat-test 3.10"
+run = '''
+version="{{arg(name="version")}}"
+workdir=$(mktemp -d)
+mise exec "python@$version" -- bash -c "python -m venv $workdir/venv && $workdir/venv/bin/pip -q install opensearch-py pytest && $workdir/venv/bin/pytest -q -m 'not integration'"
+status=$?
+rm -rf "$workdir"
+exit $status
+'''
+
 [tasks."test-integration"]
 description = "Run the integration suite against the compose cluster (mise run compose-up first)"
 env = { RUN_INTEGRATION_TESTS = "1" }

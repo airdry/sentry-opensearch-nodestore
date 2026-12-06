@@ -98,7 +98,33 @@ class FakeES:
 
     def delete_by_query(self, index, body):
         self.delete_by_query_calls.append((index, body))
-        return {"deleted": 0}
+        ids = self._ids_from_query(body)
+        if index in self.indices.alias_map:
+            targets = list(self.indices.alias_map[index])
+        elif index in self.storage:
+            targets = [index]
+        else:
+            raise exceptions.NotFoundError(
+                404, "index_not_found_exception", f"no such index [{index}]"
+            )
+
+        deleted = 0
+        for idx in targets:
+            bucket = self.storage.get(idx, {})
+            for doc_id in ids:
+                if doc_id in bucket:
+                    del bucket[doc_id]
+                    deleted += 1
+        return {"deleted": deleted, "took": 1, "failures": []}
+
+    @staticmethod
+    def _ids_from_query(body):
+        query = body.get("query", {})
+        if "term" in query:
+            return [query["term"].get("_id")]
+        if "ids" in query:
+            return list(query["ids"].get("values", []))
+        raise ValueError(f"unsupported query: {body!r}")
 
     def search(self, index, body):
         if index in self.indices.alias_map:

@@ -5,7 +5,7 @@
 
 Sentry NodeStore backend powered by OpenSearch.
 
-Supported Sentry 24.x / 25.x and OpenSearch 2.x / 3.x.
+Supported Sentry 24.x / 25.x / 26.x and OpenSearch 2.x / 3.x (requires Python 3.10+; the offline suite is verified on the minimum and the current Python in CI, and the NodeStorage contract is tested against the real Sentry base class of each supported Sentry line).
 
 Use an OpenSearch cluster to store Sentry NodeStore payloads for better scalability and simpler retention (delete old indices) compared to PostgreSQL.
 

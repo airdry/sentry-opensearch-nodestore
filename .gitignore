@@ -8,8 +8,12 @@ __pycache__/
 # ==============================================================================
 # Poetry / Virtual Environments
 # ==============================================================================
+# Poetry / Virtual Environments
+# ==============================================================================
 # Poetry virtual environment
 .venv/
+# Compat-matrix venv created by `mise run compat-test <version>`
+.venv-compat/
 venv/
 env/
 

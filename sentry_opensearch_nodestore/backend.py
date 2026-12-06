@@ -5,8 +5,8 @@ import json
 import logging
 import os
 import zlib
+from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Callable
 
 from opensearchpy import exceptions
 from sentry.nodestore.base import NodeStorage

@@ -6,9 +6,9 @@ authors = [{ name = "airdry" }]
 license = "MIT"
 readme = "README.md"
 keywords = ["sentry", "opensearch", "nodestore"]
-requires-python = ">=3.8,<4.0"
+requires-python = ">=3.10,<4.0"
 dependencies = [
-    "opensearch-py (>=3.0.0,<4.0.0)",
+    "opensearch-py (>=3.2.0,<4.0.0)",
 ]
 
 [project.urls]
@@ -34,9 +34,10 @@ markers = [
 
 [tool.ruff]
 line-length = 88
-# Code blocks in the README are documentation, not source to reformat.
-extend-exclude = ["README.md"]
-target-version = "py38"
+# Code blocks in the README are documentation, not source to reformat;
+# tests/fixtures holds verbatim Sentry release snapshots.
+extend-exclude = ["README.md", "tests/fixtures"]
+target-version = "py310"
 
 [tool.ruff.lint]
 select = [
@@ -55,11 +56,18 @@ select = [
 # `opensearch-py` ships no top-level-module metadata, so its import name is mapped.
 package_module_name_map = { "opensearch-py" = "opensearchpy" }
 per_rule_ignores = { DEP001 = ["sentry"] }
+# Verbatim Sentry snapshots import django/sentry_sdk; they are fixtures, not code.
+extend_exclude = ["tests/fixtures"]
 
 [tool.ty]
 # Recorded known diagnostics (see tests/README.md, "Quality gates"); never grow it to
 # silence a new finding.
 baseline = "ty-baseline.json"
+
+[tool.ty.src]
+# Verbatim Sentry snapshots reference django/sentry_sdk that only exist as test
+# stubs at runtime.
+exclude = ["tests/fixtures"]
 
 [tool.ty.environment]
 # Project-local venv created by poetry (see poetry.toml).
