@@ -6,9 +6,14 @@ import logging
 import os
 import zlib
 from datetime import datetime, timezone
+from typing import Callable
 
 from opensearchpy import exceptions
 from sentry.nodestore.base import NodeStorage
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def _read_env_int(name: str, default: int) -> int:
@@ -107,12 +112,15 @@ class OpenSearchNodeStorage(NodeStorage):
         template_name: str = "sentry",
         alias_name: str = "sentry",
         validate_es: bool = False,
+        clock: Callable[[], datetime] | None = None,
     ):
         self.es = es
         self.refresh = refresh
         self.template_name = template_name
         self.alias_name = alias_name
         self.validate_es = validate_es
+        # UTC clock used for document timestamps; injectable for tests.
+        self.clock = clock or _utc_now
 
         # Optional index prefix from env; if not set -> no prefix
         raw_prefix = os.getenv("SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX", "")
@@ -319,8 +327,8 @@ class OpenSearchNodeStorage(NodeStorage):
             id=id,
             body={
                 "data": self._compress(data),
-                # Use a timezone-aware UTC datetime (Python 3.13 deprecates utcnow())
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                # Timestamps are always recorded in UTC.
+                "timestamp": self.clock().isoformat(),
             },
             refresh=self.refresh,
         )

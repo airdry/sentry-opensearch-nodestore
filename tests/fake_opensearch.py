@@ -1,0 +1,129 @@
+# tests/fake_opensearch.py
+"""OpenSearch client double: the single primary test seam.
+
+It models the cluster behaviours that mask defects when a simpler double
+hides them:
+
+- multiple hits for one payload id (the same id indexed into several daily
+  indices produces one hit per index, not a single hit),
+- a missing alias raises ``NotFoundError`` instead of silently searching
+  nothing,
+- refresh visibility: documents are visible to ``search`` only after the
+  holding index has been refreshed, while direct ``get`` stays realtime,
+  mirroring the real cluster.
+"""
+
+from opensearchpy import exceptions
+
+
+class FakeIndices:
+    def __init__(self):
+        self.templates = {}  # name -> body
+        self.put_calls = []  # list of (name, body, create)
+        self.deleted_indices = []
+        # alias_name -> set(index_names)
+        self.alias_map = {}
+        # indices whose documents are visible to search (refresh semantics)
+        self.refreshed = set()
+
+    def get_index_template(self, name):
+        if name in self.templates:
+            return {
+                "index_templates": [
+                    {"name": name, "index_template": self.templates[name]}
+                ]
+            }
+        raise exceptions.NotFoundError(
+            404, "resource_not_found_exception", f"index template [{name}] not found"
+        )
+
+    def put_index_template(self, name, body, create=True):
+        if create and name in self.templates:
+            raise exceptions.ConflictError(
+                409,
+                "resource_already_exists_exception",
+                f"index template [{name}] exists",
+            )
+        self.templates[name] = body
+        self.put_calls.append((name, body, create))
+        return {"acknowledged": True}
+
+    def get_alias(self, name):
+        if name not in self.alias_map:
+            raise exceptions.NotFoundError(
+                404, "index_not_found_exception", f"alias [{name}] missing"
+            )
+        indices = self.alias_map[name]
+        return {idx: {"aliases": {name: {}}} for idx in indices}
+
+    def refresh(self, index):
+        self.refreshed.add(index)
+        return {"_shards": {"successful": 1, "failed": 0}}
+
+    def delete(self, index):
+        self.deleted_indices.append(index)
+        self.refreshed.discard(index)
+        for _, idxs in self.alias_map.items():
+            idxs.discard(index)
+        return {"acknowledged": True}
+
+
+class FakeES:
+    def __init__(self):
+        self.indices = FakeIndices()
+        # storage: index -> { id -> body }
+        self.storage = {}
+        self.delete_by_query_calls = []  # (index, body)
+
+    def index(self, index, id, body, refresh=False):
+        self.storage.setdefault(index, {})
+        self.storage[index][id] = body
+        if refresh:
+            self.indices.refreshed.add(index)
+        return {"_index": index, "_id": id, "result": "created"}
+
+    def get(self, id, index, stored_fields=None):
+        try:
+            payload = self.storage[index][id]
+        except KeyError:
+            raise exceptions.NotFoundError(
+                404, "not_found", f"doc not found [{index}/{id}]"
+            ) from None
+        fields = {}
+        stored_fields = stored_fields or []
+        for f in stored_fields:
+            if f in payload:
+                fields[f] = [payload[f]]
+        return {"_index": index, "_id": id, "fields": fields}
+
+    def delete_by_query(self, index, body):
+        self.delete_by_query_calls.append((index, body))
+        return {"deleted": 0}
+
+    def search(self, index, body):
+        if index in self.indices.alias_map:
+            indices = sorted(self.indices.alias_map[index])
+        elif index in self.storage:
+            indices = [index]
+        else:
+            raise exceptions.NotFoundError(
+                404, "index_not_found_exception", f"no such index [{index}]"
+            )
+
+        term = body.get("query", {}).get("term", {})
+        doc_id = term.get("_id")
+
+        # Only refreshed indices expose their documents to search.
+        hits = []
+        for idx in indices:
+            if idx not in self.indices.refreshed:
+                continue
+            if doc_id is not None and doc_id in self.storage.get(idx, {}):
+                hits.append({"_index": idx, "_id": doc_id})
+
+        return {
+            "hits": {
+                "total": {"value": len(hits), "relation": "eq"},
+                "hits": hits,
+            }
+        }

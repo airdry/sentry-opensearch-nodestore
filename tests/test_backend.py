@@ -2,106 +2,13 @@
 from datetime import datetime, timezone
 
 import pytest
-from opensearchpy import exceptions
 
-# Adjust this import path if needed
 from sentry_opensearch_nodestore.backend import OpenSearchNodeStorage
+from tests.fake_opensearch import FakeES
 
-# Fixed timestamp for deterministic tests
+# Fixed UTC clock for deterministic tests
 FIXED_DT = datetime(2024, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
 FIXED_TS_ISO = FIXED_DT.isoformat()
-
-
-class FakeIndices:
-    def __init__(self):
-        self.templates = {}  # name -> body
-        self.put_calls = []  # list of (name, body, create)
-        self.deleted_indices = []
-        # alias_name -> set(index_names)
-        self.alias_map = {}
-
-    def get_index_template(self, name):
-        if name in self.templates:
-            return {
-                "index_templates": [
-                    {"name": name, "index_template": self.templates[name]}
-                ]
-            }
-        raise exceptions.NotFoundError(
-            404, "resource_not_found_exception", f"index template [{name}] not found"
-        )
-
-    def put_index_template(self, name, body, create=True):
-        if create and name in self.templates:
-            raise exceptions.ConflictError(
-                409,
-                "resource_already_exists_exception",
-                f"index template [{name}] exists",
-            )
-        self.templates[name] = body
-        self.put_calls.append((name, body, create))
-        return {"acknowledged": True}
-
-    def get_alias(self, name):
-        indices = self.alias_map.get(name, set())
-        return {idx: {"aliases": {name: {}}} for idx in indices}
-
-    def delete(self, index):
-        self.deleted_indices.append(index)
-        for _, idxs in self.alias_map.items():
-            idxs.discard(index)
-        return {"acknowledged": True}
-
-
-class FakeES:
-    def __init__(self):
-        self.indices = FakeIndices()
-        # storage: index -> { id -> body }
-        self.storage = {}
-        self.delete_by_query_calls = []  # (index, body)
-
-    def index(self, index, id, body, refresh=False):
-        self.storage.setdefault(index, {})
-        self.storage[index][id] = body
-        return {"_index": index, "_id": id, "result": "created"}
-
-    def get(self, id, index, stored_fields=None):
-        try:
-            payload = self.storage[index][id]
-        except KeyError:
-            raise exceptions.NotFoundError(
-                404, "not_found", f"doc not found [{index}/{id}]"
-            ) from None
-        fields = {}
-        stored_fields = stored_fields or []
-        for f in stored_fields:
-            if f in payload:
-                fields[f] = [payload[f]]
-        return {"_index": index, "_id": id, "fields": fields}
-
-    def delete_by_query(self, index, body):
-        self.delete_by_query_calls.append((index, body))
-        return {"deleted": 0}
-
-    def search(self, index, body):
-        term = body.get("query", {}).get("term", {})
-        doc_id = term.get("_id")
-
-        if index in self.indices.alias_map:
-            indices = list(self.indices.alias_map[index])
-        else:
-            indices = [index]
-
-        for idx in indices:
-            if idx in self.storage and doc_id in self.storage[idx]:
-                return {
-                    "hits": {
-                        "total": {"value": 1, "relation": "eq"},
-                        "hits": [{"_index": idx, "_id": doc_id}],
-                    }
-                }
-
-        return {"hits": {"total": {"value": 0, "relation": "eq"}, "hits": []}}
 
 
 @pytest.fixture
@@ -109,27 +16,10 @@ def es():
     return FakeES()
 
 
-@pytest.fixture(autouse=True)
-def fixed_timestamp(monkeypatch):
-    """
-    Autouse fixture that patches _set_bytes to always use a fixed ISO timestamp.
-    Avoids datetime.utcnow() deprecation warnings and makes tests deterministic.
-    """
-
-    def _patched_set_bytes(self, id, data, ttl=None):
-        index = self._get_write_index()
-        self.es.index(
-            index=index,
-            id=id,
-            body={
-                "data": self._compress(data),
-                "timestamp": FIXED_TS_ISO,
-            },
-            refresh=self.refresh,
-        )
-
-    monkeypatch.setattr(OpenSearchNodeStorage, "_set_bytes", _patched_set_bytes)
-    yield
+@pytest.fixture
+def fixed_clock():
+    """A fixed UTC clock injected at the constructor seam."""
+    return lambda: FIXED_DT
 
 
 def clear_env(monkeypatch):
@@ -308,19 +198,24 @@ def test_timestamp_field_does_not_have_store_true(es):
     assert data_mapping.get("store") is True
 
 
-def test_set_and_get_bytes_roundtrip(es):
-    storage = OpenSearchNodeStorage(es=es, alias_name="sentry")
+def test_set_and_get_bytes_roundtrip(es, fixed_clock):
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry", clock=fixed_clock)
     write_index = storage._get_write_index()
     es.indices.alias_map.setdefault("sentry", set()).add(write_index)
 
     payload = b'{"message": "hello"}'
     doc_id = "abc123"
 
+    # The real write path runs; the clock is the injected one.
     storage._set_bytes(doc_id, payload)
-    out = storage._get_bytes(doc_id)
-
-    assert out == payload
     assert es.storage[write_index][doc_id]["timestamp"] == FIXED_TS_ISO
+
+    # The double only exposes indexed documents to search after a refresh,
+    # mirroring the real cluster.
+    es.indices.refresh(index=write_index)
+
+    out = storage._get_bytes(doc_id)
+    assert out == payload
 
 
 def test_delete_queries(es):
