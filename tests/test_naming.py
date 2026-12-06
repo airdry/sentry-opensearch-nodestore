@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from sentry_opensearch_nodestore.naming import DailyIndexNaming
+from sentry_opensearch_nodestore.naming import DailyIndexNaming, newest_index
 
 DAY = datetime(2024, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
 
@@ -81,3 +81,27 @@ def test_parse_date_returns_none_for_name_without_date():
 def test_parse_date_returns_none_for_invalid_calendar_date():
     naming = DailyIndexNaming("sentry-{date}")
     assert naming.parse_date("sentry-2024-13-45") is None
+
+
+def test_newest_index_picks_the_most_recent_daily_index():
+    names = ["sentry-2024-01-01", "sentry-2024-01-02", "sentry-2023-12-31"]
+    assert newest_index(names) == "sentry-2024-01-02"
+
+
+def test_newest_index_handles_prefixes_and_postfixes():
+    names = ["sentry-prod-2024-01-01-reindex", "sentry-prod-2024-01-02"]
+    assert newest_index(names) == "sentry-prod-2024-01-02"
+
+
+def test_newest_index_prefers_parseable_names_over_unparseable():
+    names = ["sentry-2024-01-01", "sentry-unknown-shape"]
+    assert newest_index(names) == "sentry-2024-01-01"
+
+
+def test_newest_index_is_deterministic_without_parseable_names():
+    names = {"sentry-b", "sentry-a"}
+    assert newest_index(names) == "sentry-a"
+
+
+def test_newest_index_of_nothing_is_none():
+    assert newest_index([]) is None

@@ -10,7 +10,7 @@ from opensearchpy import exceptions
 from sentry.nodestore.base import NodeStorage
 
 from .config import OpenSearchConfig
-from .naming import DailyIndexNaming
+from .naming import DailyIndexNaming, newest_index
 
 
 def _utc_now() -> datetime:
@@ -223,7 +223,9 @@ class OpenSearchNodeStorage(NodeStorage):
     def _get_read_index(self, id: str) -> str | None:
         """
         Locate the backing index for a given document ID by searching through the alias.
-        Returns the index name if found; otherwise None.
+        When the id exists in more than one daily index (a rewrite), the most
+        recent daily index wins deterministically. Returns the index name if
+        found; otherwise None.
         """
         search = self.es.search(
             index=self.alias_name,
@@ -233,10 +235,10 @@ class OpenSearchNodeStorage(NodeStorage):
                 },
             },
         )
-        if search["hits"]["total"]["value"] == 1:
-            return search["hits"]["hits"][0]["_index"]
-        else:
+        hits = search["hits"]["hits"]
+        if not hits:
             return None
+        return newest_index(hit["_index"] for hit in hits)
 
     def _compress(self, data: bytes) -> str:
         """
@@ -256,14 +258,18 @@ class OpenSearchNodeStorage(NodeStorage):
         >>> nodestore.delete('key1')
         """
         try:
-            self.logger.info("document.delete.executed", extra={"doc_id": id})
-            self.es.delete_by_query(
+            response = self.es.delete_by_query(
                 index=self.alias_name, body={"query": {"term": {"_id": id}}}
             )
         except exceptions.NotFoundError:
-            pass
+            return
         except exceptions.ConflictError:
-            pass
+            return
+        # Logged only after a successful outcome, reporting the real result.
+        self.logger.info(
+            "document.delete.executed",
+            extra={"doc_id": id, "docs_deleted": response.get("deleted", 0)},
+        )
 
     def delete_multi(self, id_list: list[str]):
         """

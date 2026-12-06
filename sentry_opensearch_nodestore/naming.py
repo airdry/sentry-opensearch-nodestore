@@ -7,6 +7,7 @@ names with an optional index prefix and reindex postfixes (``-fixed``,
 """
 
 import re
+from collections.abc import Iterable
 from datetime import datetime, timezone
 
 DATE_PLACEHOLDER = "{date}"
@@ -17,6 +18,35 @@ SUPPORTED_PLACEHOLDERS = ("date", "prefix")
 # "sentry-prod-2024-01-02-reindex".
 _DATE_RE = re.compile(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)")
 _PLACEHOLDER_RE = re.compile(r"\{(\w+)\}")
+
+
+def _parse_date(index_name: str) -> datetime | None:
+    match = _DATE_RE.search(index_name)
+    if match is None:
+        return None
+    try:
+        return datetime.strptime(match.group(0), "%Y-%m-%d").replace(
+            tzinfo=timezone.utc
+        )
+    except ValueError:
+        return None
+
+
+def newest_index(names: Iterable[str]) -> str | None:
+    """
+    Return the most recent daily index among ``names``, deterministically.
+
+    Names are compared by their parsed UTC date, so prefixed and postfixed
+    names compete equally. Names without a parseable date lose to any
+    parseable one; when no name parses, the lexicographically first name is
+    returned so the choice stays deterministic. Returns None for an empty
+    input.
+    """
+    names = list(names)
+    dated = [(date, name) for name in names if (date := _parse_date(name)) is not None]
+    if dated:
+        return max(dated, key=lambda item: item[0])[1]
+    return sorted(names)[0] if names else None
 
 
 class DailyIndexNaming:
@@ -64,12 +94,4 @@ class DailyIndexNaming:
         Return the UTC midnight datetime of the date component in ``index_name``,
         or None when the name carries no parseable date.
         """
-        match = _DATE_RE.search(index_name)
-        if match is None:
-            return None
-        try:
-            return datetime.strptime(match.group(0), "%Y-%m-%d").replace(
-                tzinfo=timezone.utc
-            )
-        except ValueError:
-            return None
+        return _parse_date(index_name)

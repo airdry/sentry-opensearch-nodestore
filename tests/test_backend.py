@@ -298,6 +298,72 @@ def test_delete_queries(es):
     assert q2 == {"query": {"ids": {"values": ["a", "b"]}}}
 
 
+def test_delete_of_missing_document_is_non_fatal(es):
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry")
+    es.indices.alias_map.setdefault("sentry", set()).add("sentry-2024-01-02")
+
+    # Missing documents and empty results must not raise.
+    storage.delete("missing-doc")
+    storage.delete_multi(["missing-1", "missing-2"])
+
+
+def test_delete_with_missing_alias_is_non_fatal(es):
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry")
+
+    # A fresh cluster without the alias must not raise.
+    storage.delete("doc1")
+    storage.delete_multi(["doc2", "doc3"])
+
+
+# -------- Deterministic reads across daily indices --------
+
+
+def test_read_resolves_multi_hit_to_the_newest_daily_index(es):
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry")
+    es.indices.alias_map["sentry"] = {"sentry-2024-01-01", "sentry-2024-01-02"}
+    es.index(
+        index="sentry-2024-01-01", id="doc1", body={"data": storage._compress(b"old")}
+    )
+    es.index(
+        index="sentry-2024-01-02", id="doc1", body={"data": storage._compress(b"new")}
+    )
+    es.indices.refresh(index="sentry-2024-01-01")
+    es.indices.refresh(index="sentry-2024-01-02")
+
+    # The same id exists in two daily indices (a rewrite); the read must
+    # return the payload from the newest one instead of reporting it missing.
+    assert storage._get_bytes("doc1") == b"new"
+
+
+def test_read_resolves_multi_hit_with_prefix_to_the_newest_daily_index(es):
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry")
+    es.indices.alias_map["sentry"] = {
+        "sentry-prod-2024-01-01",
+        "sentry-prod-2024-01-02",
+    }
+    es.index(
+        index="sentry-prod-2024-01-01",
+        id="doc1",
+        body={"data": storage._compress(b"old")},
+    )
+    es.index(
+        index="sentry-prod-2024-01-02",
+        id="doc1",
+        body={"data": storage._compress(b"new")},
+    )
+    es.indices.refresh(index="sentry-prod-2024-01-01")
+    es.indices.refresh(index="sentry-prod-2024-01-02")
+
+    assert storage._get_bytes("doc1") == b"new"
+
+
+def test_read_of_missing_document_returns_none(es):
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry")
+    es.indices.alias_map.setdefault("sentry", set()).add("sentry-2024-01-02")
+
+    assert storage._get_bytes("missing-doc") is None
+
+
 def test_cleanup_deletes_old_indices(es):
     storage = OpenSearchNodeStorage(es=es, alias_name="sentry")
 
