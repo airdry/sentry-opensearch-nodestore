@@ -90,7 +90,7 @@ SENTRY_NODESTORE_OPTIONS = {
     # Optional overrides:
     # "alias_name": "sentry",
     # "template_name": "sentry",
-    # "index": "sentry-{prefix}-{date}",  # default; resolved by env INDEX_PREFIX -> "sentry-<prefix>-{date}" or "sentry-{date}"
+    # "index": "sentry-{prefix}-{date}",  # default; see "Index naming" below
     # "refresh": False,  # default; set True only if you require read-after-write in-line
 }
 
@@ -133,3 +133,14 @@ INSTALLED_APPS = tuple(INSTALLED_APPS)
     INSTALLED_APPS.append('sentry_opensearch_nodestore')
     INSTALLED_APPS = tuple(INSTALLED_APPS)
 ```
+
+## Index naming
+
+The `index` option is a daily index pattern with placeholders:
+
+- `{date}` — replaced with the UTC day of the write (`YYYY-MM-DD`). All index dates and document timestamps are in UTC.
+- `{prefix}` — resolved from `SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX`. When no prefix is configured, the placeholder is dropped together with an adjacent hyphen.
+
+The default pattern is `sentry-{prefix}-{date}`, resolving to `sentry-<prefix>-YYYY-MM-DD` (e.g. `sentry-dev-2025-08-29`) or `sentry-YYYY-MM-DD` (e.g. `sentry-2025-08-29`). A custom pattern such as `events-{prefix}-{date}` works the same way for both prefixed and unprefixed deployments.
+
+Any other placeholder (e.g. `sentry-{shard}-{date}`) is rejected at construction with an error naming the supported placeholders — misconfiguration fails at startup, not at first write.

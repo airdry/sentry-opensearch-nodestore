@@ -1,9 +1,7 @@
 # sentry_opensearch_nodestore/backend.py
 
 import base64
-import json
 import logging
-import os
 import zlib
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -11,94 +9,38 @@ from datetime import datetime, timezone
 from opensearchpy import exceptions
 from sentry.nodestore.base import NodeStorage
 
+from .config import OpenSearchConfig
+from .naming import DailyIndexNaming
+
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _read_env_int(name: str, default: int) -> int:
-    """
-    Read an integer environment variable (uppercase only) with a fallback default.
-    Raises ValueError if the variable is set but not an integer.
-    """
-    val = os.getenv(name)
-    if val is None or val.strip() == "":
-        return default
-    try:
-        return int(val)
-    except ValueError as e:
-        raise ValueError(f"{name} must be an integer, got: {val!r}") from e
-
-
-def _parse_single_index_pattern_from_env() -> list[str]:
-    """
-    Read exactly one index pattern from SENTRY_NODESTORE_OPENSEARCH_INDEX_PATTERN.
-    Accepts:
-      - A plain string like "sentry-*"
-      - A JSON array with exactly one item
-      - A comma-separated list that must resolve to exactly one item
-
-    Returns a list with one string (OpenSearch expects a list of patterns).
-    Raises ValueError if multiple or invalid values are provided.
-    """
-    env_name = "SENTRY_NODESTORE_OPENSEARCH_INDEX_PATTERN"
-    raw = os.getenv(env_name)
-
-    if raw is None or raw.strip() == "":
-        return ["sentry-*"]
-
-    raw = raw.strip()
-
-    if raw.startswith("["):
-        try:
-            arr = json.loads(raw)
-        except Exception as e:
-            raise ValueError(
-                f"{env_name} must be a single pattern string "
-                "or a JSON array with one string"
-            ) from e
-        if not isinstance(arr, list) or not arr:
-            raise ValueError(f"{env_name} must be a non-empty JSON array")
-        if len(arr) != 1:
-            raise ValueError(
-                f"{env_name} must contain exactly one pattern; got {len(arr)}"
-            )
-        value = str(arr[0]).strip()
-        if not value:
-            raise ValueError(f"{env_name} contains an empty pattern")
-        return [value]
-
-    if "," in raw:
-        parts = [p.strip() for p in raw.split(",") if p.strip()]
-        if len(parts) != 1:
-            raise ValueError(
-                f"{env_name} must contain exactly one pattern (no multiple values)"
-            )
-        return [parts[0]]
-
-    return [raw]
 
 
 class OpenSearchNodeStorage(NodeStorage):
     """
     A Sentry NodeStorage implementation backed by OpenSearch.
 
-    Environment variables (uppercase only):
+    All environment settings are read and validated once at construction into
+    a single configuration object (see ``OpenSearchConfig.from_env``):
+
       - SENTRY_NODESTORE_OPENSEARCH_NUMBER_OF_SHARDS (default: 3)
       - SENTRY_NODESTORE_OPENSEARCH_NUMBER_OF_REPLICA (default: 1)
       - SENTRY_NODESTORE_OPENSEARCH_INDEX_PATTERN (default: "sentry-*",
         must be single value)
       - SENTRY_NODESTORE_OPENSEARCH_INDEX_CODEC (default: "zstd")
-      - SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX (optional; when set,
-        index = "sentry-<prefix>-{date}")
+      - SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX (optional)
 
     Index name behavior:
-      - Constructor default index="sentry-{prefix}-{date}"
-      - If SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX is set (non-empty after strip),
-        resolves to "sentry-<prefix>-{date}".
-      - If not set/empty, resolves to "sentry-{date}".
-      - If a custom index string is passed to __init__ (not equal to the default
-        pattern), it is used as-is.
+
+      - The ``index`` option is a daily index pattern. Supported placeholders
+        are ``{date}`` (the UTC day of the write) and ``{prefix}`` (resolved
+        from SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX; dropped, together with
+        an adjacent hyphen, when no prefix is configured).
+      - The default pattern is ``sentry-{prefix}-{date}``, resolving to
+        ``sentry-<prefix>-<date>`` or ``sentry-<date>``.
+      - An unsupported placeholder is rejected at construction with an
+        actionable error instead of failing at first write.
     """
 
     logger = logging.getLogger("sentry.nodestore.opensearch")
@@ -119,45 +61,23 @@ class OpenSearchNodeStorage(NodeStorage):
         self.template_name = template_name
         self.alias_name = alias_name
         self.validate_es = validate_es
-        # UTC clock used for document timestamps; injectable for tests.
+        # UTC clock used for document timestamps and index dates; injectable
+        # for tests.
         self.clock = clock or _utc_now
 
-        # Optional index prefix from env; if not set -> no prefix
-        raw_prefix = os.getenv("SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX", "")
-        self.index_prefix = raw_prefix.strip() or None
+        # One validated configuration object drives shards, replicas, codec,
+        # index pattern and index prefix.
+        self.config = OpenSearchConfig.from_env()
 
-        # Resolve the index template:
-        # - If env prefix is present -> "sentry-<prefix>-{date}"
-        # - Otherwise -> "sentry-{date}"
-        # If a custom index value was passed and doesn't match the default placeholder,
-        # we keep it as-is.
-        if index == "sentry-{prefix}-{date}":
-            if self.index_prefix:
-                self.index = f"sentry-{self.index_prefix}-" + "{date}"
-            else:
-                self.index = "sentry-{date}"
-        else:
-            self.index = index
+        # One authoritative naming component constructs and parses daily
+        # index names in UTC.
+        self.naming = DailyIndexNaming(index, self.config.index_prefix)
 
-        # Uppercase env vars only
-        self.number_of_shards = _read_env_int(
-            "SENTRY_NODESTORE_OPENSEARCH_NUMBER_OF_SHARDS", 3
-        )
-        self.number_of_replicas = _read_env_int(
-            "SENTRY_NODESTORE_OPENSEARCH_NUMBER_OF_REPLICA", 1
-        )
-
-        # Index codec (default to zstd if not set or empty)
-        codec = os.getenv("SENTRY_NODESTORE_OPENSEARCH_INDEX_CODEC", "").strip()
-        self.index_codec = codec or "zstd"
-
-        # Index pattern: must be exactly one
-        self.index_patterns = _parse_single_index_pattern_from_env()
-        if "*" not in self.index_patterns[0]:
+        if "*" not in self.config.index_patterns[0]:
             # Not required, but most patterns include a wildcard
             self.logger.warning(
                 "index_pattern.missing_wildcard",
-                extra={"pattern": self.index_patterns[0]},
+                extra={"pattern": self.config.index_patterns[0]},
             )
 
         super().__init__()
@@ -179,13 +99,13 @@ class OpenSearchNodeStorage(NodeStorage):
             )
 
             body = {
-                "index_patterns": self.index_patterns,  # exactly one, as a list
+                "index_patterns": self.config.index_patterns,  # exactly one, as a list
                 "template": {
                     "settings": {
                         "index": {
-                            "codec": self.index_codec,
-                            "number_of_shards": self.number_of_shards,
-                            "number_of_replicas": self.number_of_replicas,
+                            "codec": self.config.index_codec,
+                            "number_of_shards": self.config.number_of_shards,
+                            "number_of_replicas": self.config.number_of_replicas,
                         }
                     },
                     "mappings": {
@@ -218,10 +138,10 @@ class OpenSearchNodeStorage(NodeStorage):
 
     def _get_write_index(self) -> str:
         """
-        Resolve the actual write index for today, e.g., "sentry-2025-08-28"
-        or "sentry-prod-2025-08-28".
+        Resolve the actual write index for the current UTC day, e.g.,
+        "sentry-2025-08-28" or "sentry-prod-2025-08-28".
         """
-        return self.index.format(date=datetime.today().strftime("%Y-%m-%d"))
+        return self.naming.index_for(self.clock())
 
     def _get_read_index(self, id: str) -> str | None:
         """

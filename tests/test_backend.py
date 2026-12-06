@@ -37,40 +37,54 @@ def clear_env(monkeypatch):
 # -------- Init/index prefix tests --------
 
 
-def test_index_default_without_prefix(monkeypatch, es):
+def test_index_default_without_prefix(monkeypatch, es, fixed_clock):
     clear_env(monkeypatch)
-    storage = OpenSearchNodeStorage(es=es)  # default constructor
-    # When no prefix env is set, index should resolve to "sentry-{date}"
-    assert storage.index == "sentry-{date}"
-    # And _get_write_index should produce a date-only index
-    today = datetime.today().strftime("%Y-%m-%d")
-    assert storage._get_write_index() == f"sentry-{today}"
+    storage = OpenSearchNodeStorage(es=es, clock=fixed_clock)  # default constructor
+    # The documented default resolves to a date-only daily index, named in UTC.
+    assert storage._get_write_index() == "sentry-2024-01-02"
 
 
-def test_index_with_prefix_env(monkeypatch, es):
+def test_index_with_prefix_env(monkeypatch, es, fixed_clock):
     clear_env(monkeypatch)
     monkeypatch.setenv("SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX", "prod")
-    storage = OpenSearchNodeStorage(es=es)  # default constructor
-    # With prefix set, index template should include it
-    assert storage.index == "sentry-prod-{date}"
-    today = datetime.today().strftime("%Y-%m-%d")
-    assert storage._get_write_index() == f"sentry-prod-{today}"
+    storage = OpenSearchNodeStorage(es=es, clock=fixed_clock)  # default constructor
+    # With prefix set, the daily index carries it.
+    assert storage._get_write_index() == "sentry-prod-2024-01-02"
 
 
-def test_index_with_prefix_env_trim(monkeypatch, es):
+def test_index_with_prefix_env_trim(monkeypatch, es, fixed_clock):
     clear_env(monkeypatch)
     monkeypatch.setenv("SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX", "  foo  ")
-    storage = OpenSearchNodeStorage(es=es)
-    assert storage.index == "sentry-foo-{date}"
-    today = datetime.today().strftime("%Y-%m-%d")
-    assert storage._get_write_index() == f"sentry-foo-{today}"
+    storage = OpenSearchNodeStorage(es=es, clock=fixed_clock)
+    assert storage._get_write_index() == "sentry-foo-2024-01-02"
 
 
-def test_index_with_empty_prefix_behaves_as_default(monkeypatch, es):
+def test_index_with_empty_prefix_behaves_as_default(monkeypatch, es, fixed_clock):
     clear_env(monkeypatch)
     monkeypatch.setenv("SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX", "")
-    storage = OpenSearchNodeStorage(es=es)
-    assert storage.index == "sentry-{date}"
+    storage = OpenSearchNodeStorage(es=es, clock=fixed_clock)
+    assert storage._get_write_index() == "sentry-2024-01-02"
+
+
+def test_custom_index_option_without_prefix_placeholder(monkeypatch, es, fixed_clock):
+    clear_env(monkeypatch)
+    storage = OpenSearchNodeStorage(es=es, index="events-{date}", clock=fixed_clock)
+    assert storage._get_write_index() == "events-2024-01-02"
+
+
+def test_custom_index_option_with_prefix_placeholder(monkeypatch, es, fixed_clock):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX", "dev")
+    storage = OpenSearchNodeStorage(
+        es=es, index="events-{prefix}-{date}", clock=fixed_clock
+    )
+    assert storage._get_write_index() == "events-dev-2024-01-02"
+
+
+def test_unsupported_placeholder_rejected_at_construction(monkeypatch, es):
+    clear_env(monkeypatch)
+    with pytest.raises(ValueError, match=r"\{shard\}.*\{date\}.*\{prefix\}"):
+        OpenSearchNodeStorage(es=es, index="sentry-{shard}-{date}")
 
 
 # -------- Env parsing and codec tests --------
@@ -79,10 +93,11 @@ def test_index_with_empty_prefix_behaves_as_default(monkeypatch, es):
 def test_env_defaults(monkeypatch, es, caplog):
     clear_env(monkeypatch)
     storage = OpenSearchNodeStorage(es=es)
-    assert storage.number_of_shards == 3
-    assert storage.number_of_replicas == 1
-    assert storage.index_patterns == ["sentry-*"]
-    assert storage.index_codec == "zstd"
+    assert storage.config.number_of_shards == 3
+    assert storage.config.number_of_replicas == 1
+    assert storage.config.index_patterns == ["sentry-*"]
+    assert storage.config.index_codec == "zstd"
+    assert storage.config.index_prefix is None
     assert not any(
         "index_pattern.missing_wildcard" in r.message for r in caplog.records
     )
@@ -94,12 +109,14 @@ def test_env_valid_values(monkeypatch, es):
     monkeypatch.setenv("SENTRY_NODESTORE_OPENSEARCH_NUMBER_OF_REPLICA", "2")
     monkeypatch.setenv("SENTRY_NODESTORE_OPENSEARCH_INDEX_PATTERN", "my-sentry-*")
     monkeypatch.setenv("SENTRY_NODESTORE_OPENSEARCH_INDEX_CODEC", "best_compression")
+    monkeypatch.setenv("SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX", "prod")
 
     storage = OpenSearchNodeStorage(es=es)
-    assert storage.number_of_shards == 5
-    assert storage.number_of_replicas == 2
-    assert storage.index_patterns == ["my-sentry-*"]
-    assert storage.index_codec == "best_compression"
+    assert storage.config.number_of_shards == 5
+    assert storage.config.number_of_replicas == 2
+    assert storage.config.index_patterns == ["my-sentry-*"]
+    assert storage.config.index_codec == "best_compression"
+    assert storage.config.index_prefix == "prod"
 
 
 def test_env_invalid_shards_raises(monkeypatch, es):
@@ -128,22 +145,21 @@ def test_env_index_pattern_no_wildcard_logs_warning(monkeypatch, es, caplog):
     clear_env(monkeypatch)
     monkeypatch.setenv("SENTRY_NODESTORE_OPENSEARCH_INDEX_PATTERN", "sentry")  # no '*'
     storage = OpenSearchNodeStorage(es=es)
-    assert storage.index_patterns == ["sentry"]
+    assert storage.config.index_patterns == ["sentry"]
     assert any(r.message == "index_pattern.missing_wildcard" for r in caplog.records)
 
 
 # -------- Bootstrap, set/get, delete, cleanup --------
 
 
-def test_bootstrap_creates_template_with_expected_body(es):
+def test_bootstrap_creates_template_with_expected_body(monkeypatch, es):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("SENTRY_NODESTORE_OPENSEARCH_NUMBER_OF_SHARDS", "7")
+    monkeypatch.setenv("SENTRY_NODESTORE_OPENSEARCH_NUMBER_OF_REPLICA", "4")
+    monkeypatch.setenv("SENTRY_NODESTORE_OPENSEARCH_INDEX_PATTERN", "only-one-*")
+    monkeypatch.setenv("SENTRY_NODESTORE_OPENSEARCH_INDEX_CODEC", "best_compression")
+
     storage = OpenSearchNodeStorage(es=es)
-
-    # Ensure config flows into template
-    storage.number_of_shards = 7
-    storage.number_of_replicas = 4
-    storage.index_patterns = ["only-one-*"]
-    storage.index_codec = "best_compression"
-
     storage.bootstrap()
 
     assert es.indices.put_calls, "Expected put_index_template to be called"
@@ -249,3 +265,41 @@ def test_cleanup_deletes_old_indices(es):
     assert "sentry-2022-12-29-fixed" in es.indices.deleted_indices
     assert "sentry-2022-12-30" in es.indices.deleted_indices
     assert "sentry-2023-01-01" not in es.indices.deleted_indices
+
+
+# -------- Documented index option, end to end --------
+
+
+def _write_and_read_back(storage, es, doc_id, payload):
+    """Exercise the real write and read paths through the client boundary."""
+    write_index = storage._get_write_index()
+    es.indices.alias_map.setdefault("sentry", set()).add(write_index)
+
+    storage._set_bytes(doc_id, payload)
+    # The daily index named by the documented index option actually holds the
+    # document, and its date comes from the injected UTC clock.
+    assert es.storage[write_index][doc_id]["data"]
+
+    es.indices.refresh(index=write_index)
+    return storage._get_bytes(doc_id)
+
+
+def test_index_option_end_to_end_unprefixed(monkeypatch, es, fixed_clock):
+    clear_env(monkeypatch)
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry", clock=fixed_clock)
+
+    payload = b'{"message": "hello"}'
+    out = _write_and_read_back(storage, es, "doc1", payload)
+    assert out == payload
+
+
+def test_index_option_end_to_end_prefixed(monkeypatch, es, fixed_clock):
+    clear_env(monkeypatch)
+    monkeypatch.setenv("SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX", "prod")
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry", clock=fixed_clock)
+
+    payload = b'{"message": "hello"}'
+    out = _write_and_read_back(storage, es, "doc1", payload)
+    assert out == payload
+    # The prefixed deployment writes to the prefixed daily index.
+    assert "sentry-prod-2024-01-02" in es.storage
