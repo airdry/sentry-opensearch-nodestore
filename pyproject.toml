@@ -1,6 +1,6 @@
 [project]
 name = "sentry-opensearch-nodestore"
-version = "1.2.0"
+version = "1.3.0"
 description = "An Sentry NodeStorage backend for OpenSearch"
 authors = [{ name = "airdry" }]
 license = "MIT"
