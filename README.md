@@ -136,17 +136,17 @@ INSTALLED_APPS = tuple(INSTALLED_APPS)
 
 ## Deploying with the helm chart
 
-When deploying Sentry with the [airdry/charts `v2` helm chart](https://github.com/airdry/charts/blob/v2/charts/sentry/templates/hooks/sentry-db-init.job.yaml), the deployment order matters:
+When deploying Sentry with the [sentry-kubernetes/charts](https://github.com/sentry-kubernetes/charts/blob/develop/charts/sentry/templates/hooks/sentry-db-init.job.yaml) helm chart, the deployment order matters:
 
 1. **OpenSearch must already be deployed and reachable** from the Sentry pods — the db-init job connects to it during the release.
-2. **The composable index template must be created before Sentry connects to it.** The chart's `db-init` hook job runs `sentry upgrade --noinput --with-nodestore` (`charts/sentry/templates/hooks/sentry-db-init.job.yaml`, the `command:` of the job container). The `--with-nodestore` flag calls `nodestore.backend.bootstrap()` (verified in the Sentry sources of 24.12.2, 25.8.0 and 26.11.0), which for this backend creates the index template from your environment settings.
+2. **The composable index template must be created before Sentry connects to it.** The chart's `db-init` hook job runs `sentry upgrade --noinput` (`charts/sentry/templates/hooks/sentry-db-init.job.yaml`, line 81) — that runs the Django migrations but does **not** bootstrap the nodestore. To create the index template during the release, the job must run `sentry upgrade --noinput --with-nodestore` instead: the `--with-nodestore` flag calls `nodestore.backend.bootstrap()` (verified in the Sentry sources of 24.12.2, 25.8.0 and 26.11.0), which for this backend creates the index template from your environment settings. [This fork of the chart](https://github.com/airdry/charts/blob/v2/charts/sentry/templates/hooks/sentry-db-init.job.yaml#L85) shows the exact one-line change to the job command.
 3. Only then do the Sentry web/worker pods start reading and writing through the alias.
 
 For the bootstrap inside `db-init` to work, the backend must be installed in the Sentry image and the environment variables from the [configuration guide](#configuration) must be set for the job (the chart passes the release environment to hook jobs).
 
 **What happens when the template is missing** (verified against OpenSearch 3.10.1): the first write still succeeds, but it creates the daily index with cluster defaults (1 shard, 1 replica, default codec) and **without the alias**. Reads and deletes through the alias then fail with `index_not_found_exception`. Creating the template afterwards only affects indices created from that point on — the already-created default index keeps its settings and must be reindexed into a properly templated index (or dropped, losing that day's payloads).
 
-If you cannot rely on the `db-init` hook (for example, the backend is installed into the image after the release), bootstrap manually once before connecting Sentry — from any pod running the image you built with the backend installed (see installation Option B) and the OpenSearch connection configured:
+If you prefer not to patch the chart, bootstrap manually once before connecting Sentry — from any pod running the image you built with the backend installed (see installation Option B) and the OpenSearch connection configured:
 
 ```sh
 kubectl run nodestore-bootstrap --rm -i --restart=Never \
