@@ -21,6 +21,12 @@ mise run test
 - Credentials come from the environment, never from committed files:
   - `OPENSEARCH_TEST_ADMIN_USER` (default `admin`)
   - `OPENSEARCH_TEST_ADMIN_PASSWORD` (default `ChangeMe123!` — a throwaway placeholder for the local compose cluster only; override it and pass the same value to `mise run compose-up` and `mise run test-integration`)
+- To override credentials without exporting anything, create a gitignored `.env` file in the repository root — mise loads it for every task, and docker compose picks the same values up:
+
+```sh
+printf 'OPENSEARCH_TEST_ADMIN_PASSWORD=Sup3r-Secret-Test-Pw!\n' > .env
+mise run compose-up && mise run test-integration && mise run compose-down
+```
 - Verify connectivity and the backend’s basic read/write behavior against real OpenSearch.
 
 ```sh

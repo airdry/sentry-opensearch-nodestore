@@ -12,6 +12,11 @@ uv = "0.13.13"
 "aqua:ty" = "1.2.0"
 "pypi:deptry" = "0.25.1"
 
+[env]
+# Optional local overrides (e.g. OPENSEARCH_TEST_ADMIN_PASSWORD) live in a
+# gitignored .env file; see tests/README.md. The file may be absent.
+env_file = ".env"
+
 [tasks]
 [tasks.setup]
 description = "Install project dependencies into .venv with poetry"
