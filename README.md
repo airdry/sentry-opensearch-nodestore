@@ -198,15 +198,32 @@ The NodeStorage `ttl` parameter is accepted for interface compatibility and igno
 
 ## Releases
 
-Releases are built and published manually:
+Releases are built and published by GitHub Actions (`.github/workflows/release.yml`).
+Pushing a version tag runs the full verification gate, builds the distribution and
+publishes it to PyPI via trusted publishing (OIDC) — no credentials are stored in
+the repository:
 
 ```sh
-mise run check        # full verification gate before tagging
 # bump [project].version in pyproject.toml and commit
 git tag vX.Y.Z && git push origin vX.Y.Z
-poetry build          # creates dist/
-twine upload dist/*   # or your preferred PyPI client
 ```
+
+The workflow refuses to publish when the tag does not match the version declared
+in `pyproject.toml`, and PyPI rejects republishing an existing version, so a
+release cannot silently overwrite a previous one.
+
+### One-time PyPI setup (trusted publishing)
+
+On PyPI, under the project's **Publishing** settings, add a trusted publisher
+with:
+
+- owner: `airdry`
+- repository: `sentry-opensearch-nodestore`
+- workflow: `release.yml`
+- environment: `pypi`
+
+The `pypi` GitHub environment must also exist in the repository settings
+(used to scope the OIDC token and to gate deployments if needed).
 
 ## Bootstrap semantics
 
