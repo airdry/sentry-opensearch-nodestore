@@ -1,19 +1,29 @@
 name: release
 
-# A pushed version tag runs the verification suite, builds the distribution
-# and publishes it to PyPI. Publishing uses PyPI trusted publishing (OIDC):
-# no credentials live in the repository. The one-time setup is documented in
-# README.md ("Releases").
+# Releases are fully automatic: the tag is derived from [project].version in
+# pyproject.toml, so the tag always matches the package version and no tag is
+# ever pushed by hand. Every push to main runs the full verification gate and
+# then, if the version has not been released yet, publishes the distribution
+# to PyPI and creates a GitHub Release tagged v<version> with notes generated
+# from the commits since the previous tag. Publishing uses PyPI trusted
+# publishing (OIDC): no credentials live in the repository. The one-time setup
+# is documented in README.md ("Releases").
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
-  contents: read
+  # Required to create the version tag and the GitHub Release.
+  contents: write
   # Required for PyPI trusted publishing: the job exchanges its OIDC token
   # with PyPI instead of using any stored secret.
   id-token: write
+
+concurrency:
+  # Serializes releases so two merges to main cannot race on the same tag.
+  group: release-${{ github.ref }}
 
 jobs:
   release:
@@ -21,6 +31,10 @@ jobs:
     environment: pypi
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Full history and tags: the commit log for the release notes is
+          # taken from the range between the previous release tag and HEAD.
+          fetch-depth: 0
 
       # Installs the tools pinned in mise.toml; versions cannot drift from
       # local runs, hooks or CI.
@@ -30,34 +44,50 @@ jobs:
         run: mise run setup
 
       # Aggregate gate: lint, format-check, deps, typecheck, unit tests.
-      # A broken build cannot be shipped.
+      # A broken build cannot be shipped or tagged.
       - name: Run quality gates
         run: mise run check
 
-      - name: Verify the tag matches the declared package version
+      - name: Read the declared package version
+        id: version
         run: |
-          python - <<'EOF'
-          import os
-          import tomllib
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
-          tag = os.environ["GITHUB_REF_NAME"]
-          if not tag.startswith("v"):
-              raise SystemExit(f"unexpected tag name: {tag}")
-          tag_version = tag.removeprefix("v")
-          with open("pyproject.toml", "rb") as f:
-              declared = tomllib.load(f)["project"]["version"]
-          if tag_version != declared:
-              raise SystemExit(
-                  f"tag {tag} does not match the declared package version {declared}; "
-                  "refusing to publish"
-              )
-          print(f"tag {tag} matches package version {declared}")
-          EOF
+      - name: Check whether this version is already released
+        id: tag
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/${{ steps.version.outputs.tag }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "version ${{ steps.version.outputs.version }} is already released, nothing to do"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "version ${{ steps.version.outputs.version }} is not released yet"
+          fi
+
+      - name: Collect the commit log since the previous release
+        id: changelog
+        if: steps.tag.outputs.exists == 'false'
+        run: |
+          previous=$(git describe --tags --abbrev=0 "${{ github.sha }}" 2>/dev/null || true)
+          if [ -n "$previous" ]; then
+            range="$previous..HEAD"
+          else
+            range="HEAD"
+          fi
+          {
+            echo "log<<__RELEASE_LOG_EOF__"
+            git log --no-decorate --oneline "$range" | head -n 100
+            echo "__RELEASE_LOG_EOF__"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build the distribution
+        if: steps.tag.outputs.exists == 'false'
         run: poetry build
 
       - name: Retain the built artifacts
+        if: steps.tag.outputs.exists == 'false'
         uses: actions/upload-artifact@v4
         with:
           name: dist
@@ -68,6 +98,24 @@ jobs:
       # published version is rejected by PyPI, so the release fails safely
       # instead of overwriting an existing one.
       - name: Publish to PyPI
+        if: steps.tag.outputs.exists == 'false'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist/
+
+      # Creates the v<version> tag on the released commit and the GitHub
+      # Release. GitHub appends its generated notes (merged PRs, contributors)
+      # to the body, which carries the raw commit log since the previous tag.
+      - name: Create the GitHub release
+        if: steps.tag.outputs.exists == 'false'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          body: |
+            Commits since the previous release:
+
+            ```text
+            ${{ steps.changelog.outputs.log }}
+            ```

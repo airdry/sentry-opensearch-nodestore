@@ -198,19 +198,27 @@ The NodeStorage `ttl` parameter is accepted for interface compatibility and igno
 
 ## Releases
 
-Releases are built and published by GitHub Actions (`.github/workflows/release.yml`).
-Pushing a version tag runs the full verification gate, builds the distribution and
-publishes it to PyPI via trusted publishing (OIDC) — no credentials are stored in
-the repository:
+Releases are fully automatic (`.github/workflows/release.yml`): the version tag
+is derived from `[project].version` in `pyproject.toml`, so the tag always
+matches the package version and no tag is ever pushed by hand. Every push to
+`main` runs the full verification gate and then:
+
+- if the tag `v<version>` already exists, the version is already released and
+  the workflow stops (nothing is published twice);
+- otherwise the distribution is built, published to PyPI via trusted publishing
+  (OIDC) — no credentials are stored in the repository — and a GitHub Release
+  `v<version>` is created on the released commit with notes generated from the
+  commits since the previous tag.
+
+To cut a release, bump `[project].version` in `pyproject.toml` and merge the
+change to `main`:
 
 ```sh
-# bump [project].version in pyproject.toml and commit
-git tag vX.Y.Z && git push origin vX.Y.Z
+# bump [project].version in pyproject.toml, commit, merge to main
 ```
 
-The workflow refuses to publish when the tag does not match the version declared
-in `pyproject.toml`, and PyPI rejects republishing an existing version, so a
-release cannot silently overwrite a previous one.
+PyPI rejects republishing an existing version, so a release cannot silently
+overwrite a previous one.
 
 ### One-time PyPI setup (trusted publishing)
 
