@@ -1,0 +1,3 @@
+[virtualenvs]
+# Project-local venv so ty, editors and `poetry run` all see the same environment.
+in-project = true

@@ -1,13 +1,12 @@
 # tests/test_integration_opensearch.py
 import os
 import time
-from datetime import datetime, timezone
+from typing import Any
 
 import pytest
-from opensearchpy import OpenSearch, exceptions
+from opensearchpy import OpenSearch
 
 from sentry_opensearch_nodestore.backend import OpenSearchNodeStorage
-
 
 HTTP_HOST = {"host": "localhost", "port": 9200, "scheme": "http"}
 HTTPS_HOST = {"host": "localhost", "port": 9201, "scheme": "https"}
@@ -24,7 +23,10 @@ def wait_for_cluster(client: OpenSearch, timeout=60):
         except Exception as e:
             last_exc = e
         time.sleep(1)
-    raise TimeoutError(f"OpenSearch cluster ping did not succeed within {timeout}s. Last error: {last_exc!r}")
+    raise TimeoutError(
+        f"OpenSearch cluster ping did not succeed within {timeout}s. "
+        f"Last error: {last_exc!r}"
+    )
 
 
 def make_http_client():
@@ -35,7 +37,7 @@ def make_http_client():
 
 
 def make_https_client(with_auth: bool):
-    kwargs = dict(
+    kwargs: dict[str, Any] = dict(
         hosts=[HTTPS_HOST],
         timeout=30,
         verify_certs=False,
@@ -77,7 +79,9 @@ def test_https_connection_requires_auth_and_allows_with_auth():
     except Exception:
         failed_as_expected = True
 
-    assert failed_as_expected, "HTTPS cluster should require auth; ping without auth must fail"
+    assert failed_as_expected, (
+        "HTTPS cluster should require auth; ping without auth must fail"
+    )
 
     assert authed_client.ping() is True
     info = authed_client.info()

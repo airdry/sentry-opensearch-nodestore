@@ -71,7 +71,7 @@ class FakeES:
         except KeyError:
             raise exceptions.NotFoundError(
                 404, "not_found", f"doc not found [{index}/{id}]"
-            )
+            ) from None
         fields = {}
         stored_fields = stored_fields or []
         for f in stored_fields:
@@ -294,15 +294,15 @@ def test_timestamp_field_does_not_have_store_true(es):
 
     assert es.indices.put_calls, "Expected put_index_template to be called"
     _, body, _ = es.indices.put_calls[-1]
-    
+
     timestamp_mapping = body["template"]["mappings"]["properties"]["timestamp"]
-    
+
     # Timestamp should have type 'date'
     assert timestamp_mapping["type"] == "date"
-    
+
     # Timestamp should NOT have 'store': True (this causes duplication)
     assert "store" not in timestamp_mapping or timestamp_mapping.get("store") is False
-    
+
     # For comparison: data field should still have 'store': True
     data_mapping = body["template"]["mappings"]["properties"]["data"]
     assert data_mapping.get("store") is True

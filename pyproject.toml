@@ -15,8 +15,9 @@ opensearch-py = "^3.0.0"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^8.0.0"
-black = "^24.0.0"
-ruff = "^0.4.0"
+
+# Lint/format (ruff), type checking (ty) and dependency hygiene (deptry)
+# are pinned in mise.toml, not here, so every environment runs the same versions.
 
 [build-system]
 requires = ["poetry-core"]
@@ -26,3 +27,36 @@ build-backend = "poetry.core.masonry.api"
 markers = [
 "integration: marks tests that talk to real services (deselect with -m 'not integration')",
 ]
+
+[tool.ruff]
+line-length = 88
+# Code blocks in the README are documentation, not source to reformat.
+extend-exclude = ["README.md"]
+target-version = "py38"
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+]
+
+[tool.deptry]
+# DEP001 = imported but not declared, DEP002 = declared but not imported.
+# `sentry` is the host application this backend plugs into; it is deliberately
+# not a dependency of the package.
+# `opensearch-py` ships no top-level-module metadata, so its import name is mapped.
+package_module_name_map = { "opensearch-py" = "opensearchpy" }
+per_rule_ignores = { DEP001 = ["sentry"] }
+
+[tool.ty]
+# Recorded known diagnostics (see tests/README.md, "Quality gates"); never grow it to
+# silence a new finding.
+baseline = "ty-baseline.json"
+
+[tool.ty.environment]
+# Project-local venv created by poetry (see poetry.toml).
+python = ".venv"

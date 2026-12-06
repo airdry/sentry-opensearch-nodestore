@@ -1,7 +1,8 @@
 # tests/conftest.py
+import os
 import sys
 import types
-import os
+
 import pytest
 
 # Stub 'sentry.nodestore.base.NodeStorage'
@@ -54,12 +55,19 @@ def pytest_configure(config):
     # Register the custom marker so PyTest doesn't warn
     config.addinivalue_line(
         "markers",
-        "integration: marks tests that talk to real services (enable with RUN_INTEGRATION_TESTS=1)",
+        "integration: marks tests that talk to real services "
+        "(enable with RUN_INTEGRATION_TESTS=1)",
     )
+
 
 def pytest_collection_modifyitems(config, items):
     # Only run integration tests when the env var is set
-    run_integration = os.getenv("RUN_INTEGRATION_TESTS", "").lower() in ("1", "true", "yes", "on")
+    run_integration = os.getenv("RUN_INTEGRATION_TESTS", "").lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
     if run_integration:
         return
 

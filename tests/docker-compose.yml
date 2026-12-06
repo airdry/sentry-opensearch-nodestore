@@ -1,9 +1,7 @@
-version: '3.8'
-
 services:
   # Container 1: Original HTTP, no-auth instance for existing tests
   opensearch-test:
-    image: opensearchproject/opensearch:3.4.0 # Using a specific version is good practice
+    image: opensearchproject/opensearch:3.10.1 # Using a specific version is good practice
     container_name: opensearch-test-node
     environment:
       - cluster.name=opensearch-cluster-http
@@ -25,7 +23,7 @@ services:
 
   # Container 2: NEW HTTPS, with-auth instance for new tests
   opensearch-test-secure:
-    image: opensearchproject/opensearch:3.4.0 # Keep versions consistent
+    image: opensearchproject/opensearch:3.10.1 # Keep versions consistent
     container_name: opensearch-test-node-secure
     environment:
       - cluster.name=opensearch-cluster-https

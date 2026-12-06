@@ -1,0 +1,59 @@
+# Single toolchain file: pins Python and every check tool.
+#   mise install          - install the pinned tools
+#   mise run setup         - install project dependencies (poetry)
+#   mise run check        - aggregate gate (lint, format, deps, types, unit tests)
+#   mise run fix           - safe autofix (ruff --fix + ruff format)
+[tools]
+python = "3.12"
+# uv is only the installer backend mise uses for the `pypi:` tools below.
+uv = "0.13.13"
+"pypi:poetry" = "2.5.2"
+"aqua:ruff" = "0.17.6"
+"aqua:ty" = "1.2.0"
+"pypi:deptry" = "0.25.1"
+
+[tasks]
+[tasks.setup]
+description = "Install project dependencies into .venv with poetry"
+run = "poetry install"
+
+[tasks.test]
+description = "Run the offline unit suite (no services, no credentials)"
+run = "poetry run pytest -q -m 'not integration'"
+
+[tasks."test-integration"]
+description = "Run the integration suite against the compose cluster (mise run compose-up first)"
+env = { RUN_INTEGRATION_TESTS = "1" }
+run = "poetry run pytest -q -m integration"
+
+[tasks."compose-up"]
+description = "Start the OpenSearch test cluster (HTTP :9200, HTTPS :9201)"
+run = "docker compose -f tests/docker-compose.yml up -d --wait"
+
+[tasks."compose-down"]
+description = "Stop the OpenSearch test cluster and drop its volumes"
+run = "docker compose -f tests/docker-compose.yml down -v"
+
+[tasks.lint]
+description = "Lint with ruff"
+run = "ruff check ."
+
+[tasks."format-check"]
+description = "Check formatting with ruff"
+run = "ruff format --check ."
+
+[tasks.deps]
+description = "Check dependency hygiene (unused, missing, transitive)"
+run = "deptry ."
+
+[tasks.typecheck]
+description = "Type-check with ty"
+run = "ty check"
+
+[tasks.check]
+description = "Aggregate quality gate: every check CI runs"
+depends = ["lint", "format-check", "deps", "typecheck", "test"]
+
+[tasks.fix]
+description = "Safe autofix: ruff --fix and ruff format"
+run = "ruff check --fix . && ruff format ."

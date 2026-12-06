@@ -1,9 +1,9 @@
 # sentry_opensearch_nodestore/backend.py
 
-import os
-import json
 import base64
+import json
 import logging
+import os
 import zlib
 from datetime import datetime, timezone
 
@@ -49,7 +49,8 @@ def _parse_single_index_pattern_from_env() -> list[str]:
             arr = json.loads(raw)
         except Exception as e:
             raise ValueError(
-                f"{env_name} must be a single pattern string or a JSON array with one string"
+                f"{env_name} must be a single pattern string "
+                "or a JSON array with one string"
             ) from e
         if not isinstance(arr, list) or not arr:
             raise ValueError(f"{env_name} must be a non-empty JSON array")
@@ -80,17 +81,19 @@ class OpenSearchNodeStorage(NodeStorage):
     Environment variables (uppercase only):
       - SENTRY_NODESTORE_OPENSEARCH_NUMBER_OF_SHARDS (default: 3)
       - SENTRY_NODESTORE_OPENSEARCH_NUMBER_OF_REPLICA (default: 1)
-      - SENTRY_NODESTORE_OPENSEARCH_INDEX_PATTERN (default: "sentry-*", must be single value)
+      - SENTRY_NODESTORE_OPENSEARCH_INDEX_PATTERN (default: "sentry-*",
+        must be single value)
       - SENTRY_NODESTORE_OPENSEARCH_INDEX_CODEC (default: "zstd")
-      - SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX (optional; when set, index = "sentry-<prefix>-{date}")
+      - SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX (optional; when set,
+        index = "sentry-<prefix>-{date}")
 
     Index name behavior:
       - Constructor default index="sentry-{prefix}-{date}"
       - If SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX is set (non-empty after strip),
         resolves to "sentry-<prefix>-{date}".
       - If not set/empty, resolves to "sentry-{date}".
-      - If a custom index string is passed to __init__ (not equal to the default pattern),
-        it is used as-is.
+      - If a custom index string is passed to __init__ (not equal to the default
+        pattern), it is used as-is.
     """
 
     logger = logging.getLogger("sentry.nodestore.opensearch")
@@ -149,7 +152,7 @@ class OpenSearchNodeStorage(NodeStorage):
                 extra={"pattern": self.index_patterns[0]},
             )
 
-        super(OpenSearchNodeStorage, self).__init__()
+        super().__init__()
 
     def bootstrap(self):
         """
@@ -181,7 +184,12 @@ class OpenSearchNodeStorage(NodeStorage):
                         "_source": {"enabled": False},
                         "dynamic": False,
                         "properties": {
-                            "data": {"type": "keyword", "index": False, "store": True, "doc_values": False},
+                            "data": {
+                                "type": "keyword",
+                                "index": False,
+                                "store": True,
+                                "doc_values": False,
+                            },
                             "timestamp": {"type": "date"},
                         },
                     },
@@ -202,7 +210,8 @@ class OpenSearchNodeStorage(NodeStorage):
 
     def _get_write_index(self) -> str:
         """
-        Resolve the actual write index for today, e.g., "sentry-2025-08-28" or "sentry-prod-2025-08-28".
+        Resolve the actual write index for today, e.g., "sentry-2025-08-28"
+        or "sentry-prod-2025-08-28".
         """
         return self.index.format(date=datetime.today().strftime("%Y-%m-%d"))
 
@@ -275,7 +284,8 @@ class OpenSearchNodeStorage(NodeStorage):
 
     def _get_bytes(self, id: str) -> bytes | None:
         """
-        Fetch the stored 'data' field for a given id, returning bytes or None if not found.
+        Fetch the stored 'data' field for a given id, returning bytes or None
+        if not found.
         >>> nodestore._get_bytes('key1')
         b'{"message": "hello world"}'
         """
@@ -299,7 +309,8 @@ class OpenSearchNodeStorage(NodeStorage):
 
     def _set_bytes(self, id: str, data: bytes, ttl=None):
         """
-        Store bytes for a given id. TTL is currently ignored (kept for interface compatibility).
+        Store bytes for a given id. TTL is currently ignored (kept for interface
+        compatibility).
         >>> nodestore.set('key1', b"{'foo': 'bar'}")
         """
         index = self._get_write_index()
@@ -317,7 +328,8 @@ class OpenSearchNodeStorage(NodeStorage):
     def cleanup(self, cutoff: datetime):
         """
         Delete old daily indices behind the alias if their date is older than cutoff.
-        Index names are expected to look like 'sentry-YYYY-MM-DD' or 'sentry-<prefix>-YYYY-MM-DD'
+        Index names are expected to look like 'sentry-YYYY-MM-DD' or
+        'sentry-<prefix>-YYYY-MM-DD'
         optionally with a postfix (e.g., '-fixed', '-reindex').
         """
         for index in self.es.indices.get_alias(name=self.alias_name):
