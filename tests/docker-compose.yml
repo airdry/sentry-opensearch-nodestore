@@ -1,9 +1,7 @@
-version: '3.8'
-
 services:
   # Container 1: Original HTTP, no-auth instance for existing tests
   opensearch-test:
-    image: opensearchproject/opensearch:3.4.0 # Using a specific version is good practice
+    image: opensearchproject/opensearch:3.10.1 # Using a specific version is good practice
     container_name: opensearch-test-node
     environment:
       - cluster.name=opensearch-cluster-http
@@ -25,7 +23,7 @@ services:
 
   # Container 2: NEW HTTPS, with-auth instance for new tests
   opensearch-test-secure:
-    image: opensearchproject/opensearch:3.4.0 # Keep versions consistent
+    image: opensearchproject/opensearch:3.10.1 # Keep versions consistent
     container_name: opensearch-test-node-secure
     environment:
       - cluster.name=opensearch-cluster-https
@@ -33,13 +31,13 @@ services:
       - discovery.type=single-node
       - bootstrap.memory_lock=true
       - "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m"
-      - OPENSEARCH_INITIAL_ADMIN_PASSWORD=myStrongPassword123! # Set the admin password
+      - OPENSEARCH_INITIAL_ADMIN_PASSWORD=${OPENSEARCH_TEST_ADMIN_PASSWORD:-ChangeMe123!} # throwaway local default; override via env
     ports:
       - "9201:9200" # Host port 9201 -> Container port 9200
     volumes:
       - opensearch-test-data-secure:/usr/share/opensearch/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -f -k -u 'admin:myStrongPassword123!' https://localhost:9200"]
+      test: ["CMD-SHELL", "curl -f -k -u 'admin:${OPENSEARCH_TEST_ADMIN_PASSWORD:-ChangeMe123!}' https://localhost:9200"]
       interval: 30s
       timeout: 10s
       retries: 5

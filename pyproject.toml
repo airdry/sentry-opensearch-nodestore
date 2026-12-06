@@ -1,22 +1,27 @@
-[tool.poetry]
+[project]
 name = "sentry-opensearch-nodestore"
-version = "1.2.0"
+version = "1.3.0"
 description = "An Sentry NodeStorage backend for OpenSearch"
-authors = ["airdry"]
+authors = [{ name = "airdry" }]
 license = "MIT"
 readme = "README.md"
-repository = "https://github.com/airdry/sentry-opensearch-nodestore" # Optional: Add your repo URL
 keywords = ["sentry", "opensearch", "nodestore"]
+requires-python = ">=3.10,<4.0"
+dependencies = [
+    "opensearch-py (>=3.2.0,<4.0.0)",
+]
 
-[tool.poetry.dependencies]
-python = "^3.8"
-opensearch-py = "^3.0.0"
+[project.urls]
+Repository = "https://github.com/airdry/sentry-opensearch-nodestore"
 
+[tool.poetry]
+package-mode = true
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^8.0.0"
-black = "^24.0.0"
-ruff = "^0.4.0"
+
+# Lint/format (ruff), type checking (ty) and dependency hygiene (deptry)
+# are pinned in mise.toml, not here, so every environment runs the same versions.
 
 [build-system]
 requires = ["poetry-core"]
@@ -26,3 +31,44 @@ build-backend = "poetry.core.masonry.api"
 markers = [
 "integration: marks tests that talk to real services (deselect with -m 'not integration')",
 ]
+
+[tool.ruff]
+line-length = 88
+# Code blocks in the README are documentation, not source to reformat;
+# tests/fixtures holds verbatim Sentry release snapshots.
+extend-exclude = ["README.md", "tests/fixtures"]
+target-version = "py310"
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+]
+
+[tool.deptry]
+# DEP001 = imported but not declared, DEP002 = declared but not imported.
+# `sentry` is the host application this backend plugs into; it is deliberately
+# not a dependency of the package.
+# `opensearch-py` ships no top-level-module metadata, so its import name is mapped.
+package_module_name_map = { "opensearch-py" = "opensearchpy" }
+per_rule_ignores = { DEP001 = ["sentry"] }
+# Verbatim Sentry snapshots import django/sentry_sdk; they are fixtures, not code.
+extend_exclude = ["tests/fixtures"]
+
+[tool.ty]
+# Recorded known diagnostics (see tests/README.md, "Quality gates"); never grow it to
+# silence a new finding.
+baseline = "ty-baseline.json"
+
+[tool.ty.src]
+# Verbatim Sentry snapshots reference django/sentry_sdk that only exist as test
+# stubs at runtime.
+exclude = ["tests/fixtures"]
+
+[tool.ty.environment]
+# Project-local venv created by poetry (see poetry.toml).
+python = ".venv"

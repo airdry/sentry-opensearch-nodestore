@@ -1,17 +1,21 @@
 # tests/test_integration_opensearch.py
 import os
 import time
-from datetime import datetime, timezone
+from typing import Any
 
 import pytest
-from opensearchpy import OpenSearch, exceptions
+from opensearchpy import OpenSearch
 
 from sentry_opensearch_nodestore.backend import OpenSearchNodeStorage
 
-
 HTTP_HOST = {"host": "localhost", "port": 9200, "scheme": "http"}
 HTTPS_HOST = {"host": "localhost", "port": 9201, "scheme": "https"}
-ADMIN_AUTH = ("admin", "myStrongPassword123!")
+# Credentials come from the environment; the default is a throwaway
+# placeholder for the local compose cluster only, never a real secret.
+ADMIN_AUTH = (
+    os.environ.get("OPENSEARCH_TEST_ADMIN_USER", "admin"),
+    os.environ.get("OPENSEARCH_TEST_ADMIN_PASSWORD", "ChangeMe123!"),
+)
 
 
 def wait_for_cluster(client: OpenSearch, timeout=60):
@@ -24,7 +28,10 @@ def wait_for_cluster(client: OpenSearch, timeout=60):
         except Exception as e:
             last_exc = e
         time.sleep(1)
-    raise TimeoutError(f"OpenSearch cluster ping did not succeed within {timeout}s. Last error: {last_exc!r}")
+    raise TimeoutError(
+        f"OpenSearch cluster ping did not succeed within {timeout}s. "
+        f"Last error: {last_exc!r}"
+    )
 
 
 def make_http_client():
@@ -35,7 +42,7 @@ def make_http_client():
 
 
 def make_https_client(with_auth: bool):
-    kwargs = dict(
+    kwargs: dict[str, Any] = dict(
         hosts=[HTTPS_HOST],
         timeout=30,
         verify_certs=False,
@@ -77,7 +84,9 @@ def test_https_connection_requires_auth_and_allows_with_auth():
     except Exception:
         failed_as_expected = True
 
-    assert failed_as_expected, "HTTPS cluster should require auth; ping without auth must fail"
+    assert failed_as_expected, (
+        "HTTPS cluster should require auth; ping without auth must fail"
+    )
 
     assert authed_client.ping() is True
     info = authed_client.info()
@@ -113,6 +122,16 @@ def _run_backend_roundtrip(es_client: OpenSearch, alias: str, env_prefix: str):
         # Verify alias points to the index created from the template
         aliases_resp = es_client.indices.get_alias(name=alias)
         assert write_index in aliases_resp
+
+        # Bootstrap reconciliation: changed settings reach the existing
+        # template on a second bootstrap against the real cluster.
+        os.environ["SENTRY_NODESTORE_OPENSEARCH_NUMBER_OF_SHARDS"] = "2"
+        restorage = OpenSearchNodeStorage(es=es_client, alias_name=alias)
+        restorage.bootstrap()
+        tpl = es_client.indices.get_index_template(name=restorage.template_name)
+        stored = tpl["index_templates"][0]["index_template"]
+        shards = stored["template"]["settings"]["index"]["number_of_shards"]
+        assert int(shards) == 2
     finally:
         for k in [
             "SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX",

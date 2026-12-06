@@ -1,0 +1,35 @@
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # Installs the tools pinned in mise.toml; versions cannot drift from local runs.
+      - uses: jdx/mise-action@v5
+
+      # Lint only. The full aggregate gate (mise run check: format, deps,
+      # typecheck, unit tests) runs locally and in git hooks.
+      - name: Lint
+        run: mise run lint
+
+  test:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - name: Install project dependencies
+        run: mise run setup
+
+      # Offline unit suite only: no services, no credentials, integration
+      # tests deselected by the integration marker.
+      - name: Unit tests
+        run: mise run test

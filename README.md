@@ -1,11 +1,12 @@
 # sentry-opensearch-nodestore
 
 [![PyPI Version](https://img.shields.io/pypi/v/sentry-opensearch-nodestore.svg)](https://pypi.org/project/sentry-opensearch-nodestore/)
+[![CI](https://github.com/airdry/sentry-opensearch-nodestore/actions/workflows/ci.yml/badge.svg)](https://github.com/airdry/sentry-opensearch-nodestore/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 Sentry NodeStore backend powered by OpenSearch.
 
-Supported Sentry 24.x / 25.x and OpenSearch 2.x / 3.x.
+Supported Sentry 24.x / 25.x / 26.x and OpenSearch 2.x / 3.x (requires Python 3.10+; the offline suite is verified on the minimum and the current Python in CI, and the NodeStorage contract is tested against the real Sentry base class of each supported Sentry line).
 
 Use an OpenSearch cluster to store Sentry NodeStore payloads for better scalability and simpler retention (delete old indices) compared to PostgreSQL.
 
@@ -75,7 +76,7 @@ os.environ["SENTRY_NODESTORE_OPENSEARCH_INDEX_PATTERN"] = "sentry-dev-*"  # sing
 os.environ["SENTRY_NODESTORE_OPENSEARCH_INDEX_CODEC"] = "best_compression"
 
 os_client = OpenSearch(
-    ["https://admin:myStrongPassword123!@opensearch:9200"],
+    ["https://admin:your-strong-password@opensearch:9200"],
     http_compress=True,
     verify_certs=False,   # demo TLS only; in production, verify with a real CA/fingerprint
     timeout=60,
@@ -90,7 +91,7 @@ SENTRY_NODESTORE_OPTIONS = {
     # Optional overrides:
     # "alias_name": "sentry",
     # "template_name": "sentry",
-    # "index": "sentry-{prefix}-{date}",  # default; resolved by env INDEX_PREFIX -> "sentry-<prefix>-{date}" or "sentry-{date}"
+    # "index": "sentry-{prefix}-{date}",  # default; see "Index naming" below
     # "refresh": False,  # default; set True only if you require read-after-write in-line
 }
 
@@ -117,7 +118,7 @@ INSTALLED_APPS = tuple(INSTALLED_APPS)
     # Optional (default is zstd):
     os.environ["SENTRY_NODESTORE_OPENSEARCH_INDEX_CODEC"] = "best_compression"
     os_client = OpenSearch(
-          ['https://admin:myStrongPassword123!@10.129.0.36:9200'],
+          ['https://admin:your-strong-password@opensearch-host:9200'],
           http_compress=True,
           verify_certs=False,
           timeout=60,
@@ -133,3 +134,84 @@ INSTALLED_APPS = tuple(INSTALLED_APPS)
     INSTALLED_APPS.append('sentry_opensearch_nodestore')
     INSTALLED_APPS = tuple(INSTALLED_APPS)
 ```
+
+## Deploying with the helm chart
+
+When deploying Sentry with the [sentry-kubernetes/charts](https://github.com/sentry-kubernetes/charts/blob/develop/charts/sentry/templates/hooks/sentry-db-init.job.yaml) helm chart, the deployment order matters:
+
+1. **OpenSearch must already be deployed and reachable** from the Sentry pods — the db-init job connects to it during the release.
+2. **The composable index template must be created before Sentry connects to it.** The chart's `db-init` hook job runs `sentry upgrade --noinput` (`charts/sentry/templates/hooks/sentry-db-init.job.yaml`, line 81) — that runs the Django migrations but does **not** bootstrap the nodestore. To create the index template during the release, the job must run `sentry upgrade --noinput --with-nodestore` instead: the `--with-nodestore` flag calls `nodestore.backend.bootstrap()` (verified in the Sentry sources of 24.12.2, 25.8.0 and 26.11.0), which for this backend creates the index template from your environment settings. [This fork of the chart](https://github.com/airdry/charts/blob/v2/charts/sentry/templates/hooks/sentry-db-init.job.yaml#L85) shows the exact one-line change to the job command.
+3. Only then do the Sentry web/worker pods start reading and writing through the alias.
+
+For the bootstrap inside `db-init` to work, the backend must be installed in the Sentry image and the environment variables from the [configuration guide](#configuration) must be set for the job (the chart passes the release environment to hook jobs).
+
+**What happens when the template is missing** (verified against OpenSearch 3.10.1): the first write still succeeds, but it creates the daily index with cluster defaults (1 shard, 1 replica, default codec) and **without the alias**. Reads and deletes through the alias then fail with `index_not_found_exception`. Creating the template afterwards only affects indices created from that point on — the already-created default index keeps its settings and must be reindexed into a properly templated index (or dropped, losing that day's payloads).
+
+If you prefer not to patch the chart, bootstrap manually once before connecting Sentry — from any pod running the image you built with the backend installed (see installation Option B) and the OpenSearch connection configured:
+
+```sh
+kubectl run nodestore-bootstrap --rm -i --restart=Never \
+  --image=<your-sentry-image-with-the-backend> -- \
+  sentry upgrade --noinput --with-nodestore
+```
+
+or call the backend directly:
+
+```sh
+kubectl run nodestore-bootstrap --rm -i --restart=Never \
+  --image=<your-sentry-image-with-the-backend> -- \
+  python -c "
+from sentry import nodestore
+nodestore.backend.bootstrap()
+"
+```
+
+## Index naming
+
+The `index` option is a daily index pattern with placeholders:
+
+- `{date}` — replaced with the UTC day of the write (`YYYY-MM-DD`). All index dates are in UTC.
+- `{prefix}` — resolved from `SENTRY_NODESTORE_OPENSEARCH_INDEX_PREFIX`. When no prefix is configured, the placeholder is dropped together with an adjacent hyphen.
+
+The default pattern is `sentry-{prefix}-{date}`, resolving to `sentry-<prefix>-YYYY-MM-DD` (e.g. `sentry-dev-2025-08-29`) or `sentry-YYYY-MM-DD` (e.g. `sentry-2025-08-29`). A custom pattern such as `events-{prefix}-{date}` works the same way for both prefixed and unprefixed deployments.
+
+Any other placeholder (e.g. `sentry-{shard}-{date}`) is rejected at construction with an error naming the supported placeholders — misconfiguration fails at startup, not at first write.
+
+## Retention
+
+`cleanup(cutoff)` deletes daily indices behind the alias whose date is older than the cutoff:
+
+- The date component is parsed out of each index name by the same naming rules as writes, so retention works for prefixed deployments (`sentry-prod-2025-08-28`) and for manually reindexed indices with a postfix (`sentry-prod-2025-08-28-fixed`, `-reindex`).
+- Both sides of the comparison are UTC; a naive cutoff is interpreted as UTC, never as the process local time.
+- Index names without a parseable date are skipped with a logged reason instead of being deleted.
+- On a cluster where the alias does not exist yet (fresh deployment), cleanup completes without an error.
+
+The NodeStorage `ttl` parameter is accepted for interface compatibility and ignored: payloads live in daily indices whose lifetime is governed by retention, not per-document expiry.
+
+## Batch reads
+
+`get_multi` is served by a single cluster round-trip: one `ids` query against the alias retrieving the stored `data` field, instead of a search-plus-get pair per payload. The batch-read hook (`_get_bytes_multi`) follows the same override pattern as the Django and Bigtable backends, so Sentry's deduplication, caching, decoding and subkey handling stay in the base class.
+
+- The result contains an entry for every requested id; missing payloads are `None`.
+- When an id exists in more than one daily index, the newest one wins — the same rule as single reads.
+- Partial shard failures do not drop the batch: ids whose shards failed come back as `None`.
+
+## Releases
+
+Releases are built and published manually:
+
+```sh
+mise run check        # full verification gate before tagging
+# bump [project].version in pyproject.toml and commit
+git tag vX.Y.Z && git push origin vX.Y.Z
+poetry build          # creates dist/
+twine upload dist/*   # or your preferred PyPI client
+```
+
+## Bootstrap semantics
+
+`bootstrap()` is safe to run on every Sentry start:
+
+- If the composable index template does not exist, it is created from the current configuration (index pattern, shards, replicas, codec, mappings, alias). Concurrent startup is safe: if another process creates the template first, the losing create is not an error.
+- If the template already exists, it is compared against the current configuration. Changed shards, replicas, codec, index pattern, mappings or aliases are reconciled into the template, and a warning naming the drifted parts is logged — reconfiguration takes effect without deleting cluster state by hand, and drift is visible instead of silent.
+- A matching template is left untouched (no update call).
