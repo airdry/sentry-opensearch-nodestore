@@ -1,6 +1,6 @@
 # sentry-opensearch-nodestore
 
-[![PyPI Version](https://img.shields.io/pypi/v/sentry-opensearch-nodestore.svg)](https://pypi.org/project/sentry-opensearch-nodestore/)
+[![PyPI Version](https://img.shields.io/pypi/v/sentry-opensearch-nodestore.svg?v=2)](https://pypi.org/project/sentry-opensearch-nodestore/)
 [![CI](https://github.com/airdry/sentry-opensearch-nodestore/actions/workflows/ci.yml/badge.svg)](https://github.com/airdry/sentry-opensearch-nodestore/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
