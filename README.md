@@ -196,23 +196,17 @@ The NodeStorage `ttl` parameter is accepted for interface compatibility and igno
 - When an id exists in more than one daily index, the newest one wins — the same rule as single reads.
 - Partial shard failures do not drop the batch: ids whose shards failed come back as `None`.
 
-## Release procedure
+## Releases
 
-Releases are built and published by GitHub Actions (`/.github/workflows/release.yml`); no local build step exists.
-
-1. Make sure the version in `pyproject.toml` (`[project] version`) is the one you want to release.
-2. Tag the commit and push the tag:
+Releases are built and published manually:
 
 ```sh
-git tag v1.2.1
-git push origin v1.2.1
+mise run check        # full verification gate before tagging
+# bump [project].version in pyproject.toml and commit
+git tag vX.Y.Z && git push origin vX.Y.Z
+poetry build          # creates dist/
+twine upload dist/*   # or your preferred PyPI client
 ```
-
-3. The workflow then runs the aggregate verification gate via the pinned toolchain (`mise install` + `mise run check`), refuses to publish when the tag does not match the declared package version, builds the distribution with the project's build backend (`poetry build`), retains `dist/` as a workflow artifact, and publishes to PyPI.
-
-Publishing uses **PyPI trusted publishing (OIDC)** — no credentials are stored in the repository. One-time setup on PyPI: project → Settings → Publishing → *Add GitHub Trusted Publisher* with the repository owner, repository name, workflow name `release.yml` and the GitHub environment `pypi`. Republishing an already published version is rejected by PyPI, so a stale or repeated tag fails the release instead of overwriting it.
-
-Fallback (if trusted publishing is unavailable): create a PyPI API token scoped to the project, store it as the GitHub secret `PYPI_API_TOKEN`, and add `username: __token__` / `password: ${{ secrets.PYPI_API_TOKEN }}` to the publish step. Credentials are never committed to the repository.
 
 ## Bootstrap semantics
 
