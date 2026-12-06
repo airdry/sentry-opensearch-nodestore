@@ -14,10 +14,13 @@ mise run test
 
 ## Integration tests
 
-- Opt-in; deselected from the unit run by the `integration` marker.
+- Opt-in: tests are marked `integration` (registered in `tests/conftest.py`) and only run when the environment variable `RUN_INTEGRATION_TESTS` is set to `1` (also accepted: `true`, `yes`, `on`); otherwise they are deselected.
 - Use the Docker Compose setup in `tests/docker-compose.yml` (OpenSearch 3.10.x):
   - HTTP (no auth) on `localhost:9200`
   - HTTPS (requires auth) on `localhost:9201`
+- Credentials come from the environment, never from committed files:
+  - `OPENSEARCH_TEST_ADMIN_USER` (default `admin`)
+  - `OPENSEARCH_TEST_ADMIN_PASSWORD` (default `ChangeMe123!` — a throwaway placeholder for the local compose cluster only; override it and pass the same value to `mise run compose-up` and `mise run test-integration`)
 - Verify connectivity and the backend’s basic read/write behavior against real OpenSearch.
 
 ```sh

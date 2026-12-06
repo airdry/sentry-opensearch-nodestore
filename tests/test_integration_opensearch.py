@@ -10,7 +10,12 @@ from sentry_opensearch_nodestore.backend import OpenSearchNodeStorage
 
 HTTP_HOST = {"host": "localhost", "port": 9200, "scheme": "http"}
 HTTPS_HOST = {"host": "localhost", "port": 9201, "scheme": "https"}
-ADMIN_AUTH = ("admin", "myStrongPassword123!")
+# Credentials come from the environment; the default is a throwaway
+# placeholder for the local compose cluster only, never a real secret.
+ADMIN_AUTH = (
+    os.environ.get("OPENSEARCH_TEST_ADMIN_USER", "admin"),
+    os.environ.get("OPENSEARCH_TEST_ADMIN_PASSWORD", "ChangeMe123!"),
+)
 
 
 def wait_for_cluster(client: OpenSearch, timeout=60):

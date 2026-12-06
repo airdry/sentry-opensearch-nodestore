@@ -75,7 +75,7 @@ os.environ["SENTRY_NODESTORE_OPENSEARCH_INDEX_PATTERN"] = "sentry-dev-*"  # sing
 os.environ["SENTRY_NODESTORE_OPENSEARCH_INDEX_CODEC"] = "best_compression"
 
 os_client = OpenSearch(
-    ["https://admin:myStrongPassword123!@opensearch:9200"],
+    ["https://admin:your-strong-password@opensearch:9200"],
     http_compress=True,
     verify_certs=False,   # demo TLS only; in production, verify with a real CA/fingerprint
     timeout=60,
@@ -117,7 +117,7 @@ INSTALLED_APPS = tuple(INSTALLED_APPS)
     # Optional (default is zstd):
     os.environ["SENTRY_NODESTORE_OPENSEARCH_INDEX_CODEC"] = "best_compression"
     os_client = OpenSearch(
-          ['https://admin:myStrongPassword123!@10.129.0.36:9200'],
+          ['https://admin:your-strong-password@opensearch-host:9200'],
           http_compress=True,
           verify_certs=False,
           timeout=60,
