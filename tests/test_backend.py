@@ -370,6 +370,90 @@ def test_read_of_missing_document_returns_none(es):
     assert storage._get_bytes("missing-doc") is None
 
 
+# -------- Batch reads through the alias --------
+
+
+def test_get_bytes_multi_returns_entry_for_every_requested_id(es):
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry")
+    es.indices.alias_map.setdefault("sentry", set()).add("sentry-2024-01-02")
+    es.index(
+        index="sentry-2024-01-02", id="doc1", body={"data": storage._compress(b"one")}
+    )
+    es.index(
+        index="sentry-2024-01-02", id="doc2", body={"data": storage._compress(b"two")}
+    )
+    es.indices.refresh(index="sentry-2024-01-02")
+
+    result = storage._get_bytes_multi(["doc1", "doc2", "missing"])
+
+    assert result == {"doc1": b"one", "doc2": b"two", "missing": None}
+
+
+def test_get_bytes_multi_serves_the_batch_in_one_request(es):
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry")
+    es.indices.alias_map.setdefault("sentry", set()).add("sentry-2024-01-02")
+    es.index(
+        index="sentry-2024-01-02", id="doc1", body={"data": storage._compress(b"one")}
+    )
+    es.indices.refresh(index="sentry-2024-01-02")
+
+    storage._get_bytes_multi(["doc1", "doc2", "doc3"])
+
+    # One batched search against the alias; no per-id search/get loop.
+    assert len(es.search_calls) == 1
+    assert es.get_calls == []
+    index, body = es.search_calls[0]
+    assert index == "sentry"
+    assert body["query"] == {"ids": {"values": ["doc1", "doc2", "doc3"]}}
+    assert body["stored_fields"] == ["data"]
+
+
+def test_get_bytes_multi_resolves_multi_hit_to_the_newest_index(es):
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry")
+    es.indices.alias_map["sentry"] = {"sentry-2024-01-01", "sentry-2024-01-02"}
+    es.index(
+        index="sentry-2024-01-01", id="doc1", body={"data": storage._compress(b"old")}
+    )
+    es.index(
+        index="sentry-2024-01-02",
+        id="doc1",
+        body={"data": storage._compress(b"new")},
+    )
+    es.indices.refresh(index="sentry-2024-01-01")
+    es.indices.refresh(index="sentry-2024-01-02")
+
+    # Same newest-index rule as single reads.
+    assert storage._get_bytes_multi(["doc1"]) == {"doc1": b"new"}
+
+
+def test_get_bytes_multi_survives_partial_shard_failure(es):
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry")
+    es.indices.alias_map["sentry"] = {"sentry-2024-01-01", "sentry-2024-01-02"}
+    es.index(
+        index="sentry-2024-01-01", id="doc1", body={"data": storage._compress(b"one")}
+    )
+    es.index(
+        index="sentry-2024-01-02", id="doc2", body={"data": storage._compress(b"two")}
+    )
+    es.indices.refresh(index="sentry-2024-01-01")
+    es.indices.refresh(index="sentry-2024-01-02")
+    es.shard_failures.add("sentry-2024-01-02")
+
+    # The failing shard's ids come back as None; the rest of the batch
+    # survives.
+    assert storage._get_bytes_multi(["doc1", "doc2"]) == {
+        "doc1": b"one",
+        "doc2": None,
+    }
+
+
+def test_get_bytes_multi_with_empty_id_list_makes_no_request(es):
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry")
+
+    assert storage._get_bytes_multi([]) == {}
+    assert es.search_calls == []
+
+
 def test_cleanup_deletes_old_indices(es):
     storage = OpenSearchNodeStorage(es=es, alias_name="sentry")
 

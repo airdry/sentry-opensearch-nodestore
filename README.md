@@ -156,6 +156,14 @@ Any other placeholder (e.g. `sentry-{shard}-{date}`) is rejected at construction
 
 The NodeStorage `ttl` parameter is accepted for interface compatibility and ignored: payloads live in daily indices whose lifetime is governed by retention, not per-document expiry.
 
+## Batch reads
+
+`get_multi` is served by a single cluster round-trip: one `ids` query against the alias retrieving the stored `data` field, instead of a search-plus-get pair per payload. The batch-read hook (`_get_bytes_multi`) follows the same override pattern as the Django and Bigtable backends, so Sentry's deduplication, caching, decoding and subkey handling stay in the base class.
+
+- The result contains an entry for every requested id; missing payloads are `None`.
+- When an id exists in more than one daily index, the newest one wins — the same rule as single reads.
+- Partial shard failures do not drop the batch: ids whose shards failed come back as `None`.
+
 ## Bootstrap semantics
 
 `bootstrap()` is safe to run on every Sentry start:

@@ -314,6 +314,48 @@ class OpenSearchNodeStorage(NodeStorage):
             )
             return None
 
+    def _get_bytes_multi(self, id_list: list[str]) -> dict[str, bytes | None]:
+        """
+        Fetch stored payloads for a batch of ids in one cluster round-trip
+        through the alias, using stored fields (``data`` is stored and
+        ``_source`` is disabled).
+
+        Every requested id gets an entry; missing payloads are None. When an
+        id exists in more than one daily index, the newest one wins with the
+        same rule as single reads. Partial shard failures do not drop the
+        batch: ids whose shards failed come back as None.
+        """
+        if not id_list:
+            return {}
+
+        response = self.es.search(
+            index=self.alias_name,
+            body={
+                "query": {"ids": {"values": list(id_list)}},
+                "stored_fields": ["data"],
+            },
+        )
+
+        indices_by_id: dict[str, list[str]] = {}
+        hit_by_id_and_index: dict[tuple[str, str], dict] = {}
+        for hit in response["hits"]["hits"]:
+            indices_by_id.setdefault(hit["_id"], []).append(hit["_index"])
+            hit_by_id_and_index[(hit["_id"], hit["_index"])] = hit
+
+        result: dict[str, bytes | None] = {}
+        for id_ in id_list:
+            hit = None
+            indices = indices_by_id.get(id_)
+            if indices:
+                newest = newest_index(indices)
+                if newest is not None:
+                    hit = hit_by_id_and_index[(id_, newest)]
+            stored = hit.get("fields", {}).get("data") if hit else None
+            result[id_] = (
+                self._decompress(stored[0].encode(self.encoding)) if stored else None
+            )
+        return result
+
     def _set_bytes(self, id: str, data: bytes, ttl=None):
         """
         Store bytes for a given id.

@@ -65,6 +65,22 @@ def test_get_multi_returns_entry_for_every_requested_id(real_backend):
 
 
 @pytest.mark.parametrize("real_backend", SUPPORTED_SENTRY_LINES, indirect=True)
+def test_get_multi_is_served_by_a_single_batched_request(real_backend):
+    _, real_cls, storage, es = real_backend
+
+    storage.set("doc1", PAYLOAD)
+    storage.set("doc2", {"message": "second"})
+    es.indices.refresh(index=storage._get_write_index())
+
+    result = storage.get_multi(["doc1", "doc2", "missing"])
+
+    assert result["doc1"] == PAYLOAD
+    # One batched round-trip through the alias; no per-id search/get loop.
+    assert len(es.search_calls) == 1
+    assert es.get_calls == []
+
+
+@pytest.mark.parametrize("real_backend", SUPPORTED_SENTRY_LINES, indirect=True)
 def test_delete_through_the_real_base_class(real_backend):
     _, real_cls, storage, es = real_backend
 
