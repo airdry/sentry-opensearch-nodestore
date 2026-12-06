@@ -1,5 +1,5 @@
 # tests/test_backend.py
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -265,6 +265,73 @@ def test_cleanup_deletes_old_indices(es):
     assert "sentry-2022-12-29-fixed" in es.indices.deleted_indices
     assert "sentry-2022-12-30" in es.indices.deleted_indices
     assert "sentry-2023-01-01" not in es.indices.deleted_indices
+
+
+def test_cleanup_deletes_old_prefixed_indices(es):
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry")
+
+    es.indices.alias_map["sentry"] = {
+        "sentry-prod-2022-12-29",
+        "sentry-prod-2022-12-29-fixed",
+        "sentry-prod-2023-01-01",
+    }
+
+    cutoff = datetime(2022, 12, 31, tzinfo=timezone.utc)
+    storage.cleanup(cutoff)
+
+    assert "sentry-prod-2022-12-29" in es.indices.deleted_indices
+    assert "sentry-prod-2022-12-29-fixed" in es.indices.deleted_indices
+    assert "sentry-prod-2023-01-01" not in es.indices.deleted_indices
+
+
+def test_cleanup_tolerates_missing_alias(es):
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry")
+
+    # No alias exists on the cluster yet (fresh deployment).
+    storage.cleanup(datetime(2022, 12, 31, tzinfo=timezone.utc))
+
+    assert es.indices.deleted_indices == []
+
+
+def test_cleanup_treats_naive_cutoff_as_utc(es):
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry", clock=lambda: FIXED_DT)
+
+    es.indices.alias_map["sentry"] = {"sentry-2022-12-30", "sentry-2023-01-01"}
+
+    # A naive cutoff is interpreted as UTC, not as the process local time.
+    storage.cleanup(datetime(2022, 12, 31))
+
+    assert "sentry-2022-12-30" in es.indices.deleted_indices
+    assert "sentry-2023-01-01" not in es.indices.deleted_indices
+
+
+def test_cleanup_compares_cutoff_in_utc(es):
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry", clock=lambda: FIXED_DT)
+
+    es.indices.alias_map["sentry"] = {"sentry-2022-12-30", "sentry-2022-12-31"}
+
+    # 2022-12-31 01:00 UTC+1 == 2022-12-31 00:00 UTC: the 2022-12-31 index
+    # (UTC midnight) is not older than the cutoff and must survive.
+    cutoff = datetime(2022, 12, 31, 1, 0, tzinfo=timezone(timedelta(hours=1)))
+    storage.cleanup(cutoff)
+
+    assert "sentry-2022-12-30" in es.indices.deleted_indices
+    assert "sentry-2022-12-31" not in es.indices.deleted_indices
+
+
+def test_cleanup_skips_unparseable_names(es):
+    storage = OpenSearchNodeStorage(es=es, alias_name="sentry")
+
+    es.indices.alias_map["sentry"] = {
+        "sentry-2022-12-30",
+        "sentry-reindex-staging-area",
+    }
+
+    storage.cleanup(datetime(2022, 12, 31, tzinfo=timezone.utc))
+
+    # The unparseable index is skipped, the parseable old one is deleted.
+    assert "sentry-reindex-staging-area" not in es.indices.deleted_indices
+    assert "sentry-2022-12-30" in es.indices.deleted_indices
 
 
 # -------- Documented index option, end to end --------

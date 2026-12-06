@@ -144,3 +144,12 @@ The `index` option is a daily index pattern with placeholders:
 The default pattern is `sentry-{prefix}-{date}`, resolving to `sentry-<prefix>-YYYY-MM-DD` (e.g. `sentry-dev-2025-08-29`) or `sentry-YYYY-MM-DD` (e.g. `sentry-2025-08-29`). A custom pattern such as `events-{prefix}-{date}` works the same way for both prefixed and unprefixed deployments.
 
 Any other placeholder (e.g. `sentry-{shard}-{date}`) is rejected at construction with an error naming the supported placeholders — misconfiguration fails at startup, not at first write.
+
+## Retention
+
+`cleanup(cutoff)` deletes daily indices behind the alias whose date is older than the cutoff:
+
+- The date component is parsed out of each index name by the same naming rules as writes, so retention works for prefixed deployments (`sentry-prod-2025-08-28`) and for manually reindexed indices with a postfix (`sentry-prod-2025-08-28-fixed`, `-reindex`).
+- Both sides of the comparison are UTC; a naive cutoff is interpreted as UTC, never as the process local time.
+- Index names without a parseable date are skipped with a logged reason instead of being deleted.
+- On a cluster where the alias does not exist yet (fresh deployment), cleanup completes without an error.

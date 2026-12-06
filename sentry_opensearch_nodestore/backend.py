@@ -255,20 +255,29 @@ class OpenSearchNodeStorage(NodeStorage):
 
     def cleanup(self, cutoff: datetime):
         """
-        Delete old daily indices behind the alias if their date is older than cutoff.
-        Index names are expected to look like 'sentry-YYYY-MM-DD' or
-        'sentry-<prefix>-YYYY-MM-DD'
-        optionally with a postfix (e.g., '-fixed', '-reindex').
+        Delete old daily indices behind the alias if their date is older than
+        the cutoff. Both sides of the comparison are UTC. Index names are
+        parsed by the naming component, so prefixed names and reindex
+        postfixes (e.g. '-fixed', '-reindex') are handled; names without a
+        parseable date are skipped with a logged reason.
+
+        On a cluster where the alias does not exist yet, cleanup completes
+        without an error.
         """
-        for index in self.es.indices.get_alias(name=self.alias_name):
-            # Parse date from manually changed indices after reindex
-            # (they may have postfixes like '-fixed' or '-reindex')
-            index_date = "-".join(index.split("-")[1:4])
-            try:
-                index_ts = datetime.strptime(index_date, "%Y-%m-%d").replace(
-                    tzinfo=timezone.utc
-                )
-            except ValueError:
+        if cutoff.tzinfo is None:
+            # A naive cutoff is interpreted as UTC, never as process local time.
+            cutoff = cutoff.replace(tzinfo=timezone.utc)
+        cutoff_utc = cutoff.astimezone(timezone.utc)
+
+        try:
+            indices = self.es.indices.get_alias(name=self.alias_name)
+        except exceptions.NotFoundError:
+            self.logger.info("cleanup.alias.missing", extra={"alias": self.alias_name})
+            return
+
+        for index in indices:
+            index_date = self.naming.parse_date(index)
+            if index_date is None:
                 self.logger.info(
                     "index.delete.skip",
                     extra={
@@ -278,7 +287,7 @@ class OpenSearchNodeStorage(NodeStorage):
                 )
                 continue
 
-            if index_ts < cutoff:
+            if index_date < cutoff_utc:
                 try:
                     self.es.indices.delete(index=index)
                 except exceptions.NotFoundError:
@@ -291,8 +300,8 @@ class OpenSearchNodeStorage(NodeStorage):
                         "index.delete.executed",
                         extra={
                             "index": index,
-                            "index_ts": index_ts.timestamp(),
-                            "cutoff_ts": cutoff.timestamp(),
+                            "index_ts": index_date.timestamp(),
+                            "cutoff_ts": cutoff_utc.timestamp(),
                             "status": "deleted",
                         },
                     )
