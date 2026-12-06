@@ -1,17 +1,21 @@
-[tool.poetry]
+[project]
 name = "sentry-opensearch-nodestore"
 version = "1.2.0"
 description = "An Sentry NodeStorage backend for OpenSearch"
-authors = ["airdry"]
+authors = [{ name = "airdry" }]
 license = "MIT"
 readme = "README.md"
-repository = "https://github.com/airdry/sentry-opensearch-nodestore" # Optional: Add your repo URL
 keywords = ["sentry", "opensearch", "nodestore"]
+requires-python = ">=3.8,<4.0"
+dependencies = [
+    "opensearch-py (>=3.0.0,<4.0.0)",
+]
 
-[tool.poetry.dependencies]
-python = "^3.8"
-opensearch-py = "^3.0.0"
+[project.urls]
+Repository = "https://github.com/airdry/sentry-opensearch-nodestore"
 
+[tool.poetry]
+package-mode = true
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^8.0.0"

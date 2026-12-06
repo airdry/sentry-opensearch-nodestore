@@ -1,0 +1,22 @@
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Installs the tools pinned in mise.toml; versions cannot drift from local runs.
+      - uses: jdx/mise-action@v5
+
+      - name: Install project dependencies
+        run: mise run setup
+
+      # Aggregate gate: lint, format-check, deps, typecheck, unit tests.
+      - name: Run quality gates
+        run: mise run check

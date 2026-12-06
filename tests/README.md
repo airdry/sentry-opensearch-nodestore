@@ -28,7 +28,7 @@ mise run compose-down        # stop the cluster and drop its volumes
 
 ## Quality gates
 
-One aggregate command runs every check; it is the same command CI calls:
+One aggregate command runs every check; it is the same command CI calls (`.github/workflows/ci.yml` runs it on every push and pull request):
 
 ```sh
 mise run check
